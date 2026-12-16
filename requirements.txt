@@ -1,0 +1,8 @@
+opencv-python-headless>=4.10,<4.12
+numpy
+opentimelineio
+playwright
+gdown
+yt-dlp
+edge-tts
+requests
