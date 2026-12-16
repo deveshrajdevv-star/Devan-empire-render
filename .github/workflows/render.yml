@@ -1,124 +1,174 @@
-name: Cringe Empire One-Click 2K 60fps
+name: Render Upgraded 2K 60FPS Kannada Documentary
 
 on:
   workflow_dispatch:
     inputs:
-      script_bundle_id:
-        description: 'Google Drive Script Zip ID'
+      resolution:
+        description: "Target output resolution"
+        type: choice
+        options:
+          - 2560x1440
+          - 1920x1080
+          - 1280x720
+        default: 2560x1440
         required: true
-        default: '1e8ByI_tOgD79dAmboqIbx1D_ex8H7QQC'
+      fps:
+        description: "Target frame rate"
+        type: choice
+        options:
+          - "60"
+          - "30"
+        default: "60"
+        required: true
+      bundle_id:
+        description: "Google Drive File ID of zipped assets/ folder (required on ubuntu-latest unless committed)"
+        type: string
+        default: ""
+        required: false
+      ref_drive_id:
+        description: "Google Drive File ID of Reference Video (extracted cleanly on runner)"
+        type: string
+        default: "1MRxoPp1Dth94E5Gd3jWwafk97pTE4f06"
+        required: false
+      runner_target:
+        description: "Runner environment (ubuntu-latest or self-hosted)"
+        type: choice
+        options:
+          - ubuntu-latest
+          - self-hosted
+        default: ubuntu-latest
+        required: true
 
 jobs:
-  render-preview:
+  validate-pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     steps:
-      - name: Install Dependencies
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Config Locks, Timeline JSON & Script Syntax
         run: |
-          set -e
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-extra unzip curl python3-pip
-          fc-cache -f -v >/dev/null
-          pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless || true
-          pip install --no-cache-dir "opencv-python-headless>=4.10,<4.12" playwright gdown numpy
-          python3 -c "import cv2, os; p=os.path.join(cv2.data.haarcascades,'haarcascade_frontalface_default.xml'); assert not cv2.CascadeClassifier(p).empty()"
+          python -c "
+          import ast, json
+          cfg = json.load(open('config/DEVAN_DOCUMENTARY_MASTER_CONFIG.json', encoding='utf-8'))
+          assert cfg['locked_permanent_rules']['preserve_original_studio_background'] is True
+          assert cfg['locked_permanent_rules']['allow_transparent_host_cutouts'] is False
+          assert len(cfg['nine_emotions']) == 9
+          plan = json.load(open('config/upgraded_master_timeline.json', encoding='utf-8'))
+          assert len(plan['cold_open']['segments']) == 3
+          assert len(plan['reference_upgraded_scenes']) >= 16
+          for f in ['studio_3d_compositor.py', 'halftone_spotlight_tracker.py', 'upgrade_ref_graphics_2k60.py', 'assemble_upgraded_documentary.py']:
+              ast.parse(open(f, encoding='utf-8').read(), filename=f)
+          print('PIPELINE_VALIDATION_OK')
+          "
+
+  render-2k60:
+    needs: validate-pipeline
+    runs-on: ${{ inputs.runner_target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install System Media Tools & Kannada/UI Fonts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg mediainfo fontconfig fonts-noto-core fonts-noto-extra fonts-inter curl unzip
+          mkdir -p ~/.local/share/fonts
+          curl -fsSL "https://github.com/google/fonts/raw/main/ofl/anekkannada/AnekKannada%5Bwdth%2Cwght%5D.ttf" -o ~/.local/share/fonts/AnekKannada.ttf || true
+          curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Bold.ttf" -o ~/.local/share/fonts/JetBrainsMono-Bold.ttf || true
+          fc-cache -fv
+
+      - name: Install Headless OpenCV, Audio, OTIO & Playwright Chromium
+        run: |
+          python -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless || true
+          python -m pip install --no-cache-dir "opencv-python-headless>=4.10,<4.12" numpy soundfile pyloudnorm pedalboard opentimelineio playwright gdown yt-dlp requests
+          python -c "import cv2; c1=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml'); assert not c1.empty()"
           playwright install --with-deps chromium
 
-      - name: Download Assets & Script
+      - name: Fetch Project Media Bundle (Google Drive)
+        if: inputs.bundle_id != ''
+        env:
+          BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
-          set -e
-          SHARD="${{ matrix.shard }}"
-          sleep $((SHARD * 3))
-          mkdir -p work/clips work/out work/EARSHOT_FOLEY_SFX
-          dl_drive() {
-            local fid="$1"; local out="$2"
-            if ! curl -fSL --retry 3 "https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t" -o "$out" || grep -qi "<html" "$out"; then
-              rm -f "$out"; gdown "https://drive.google.com/uc?id=${fid}" -O "$out"
-            fi
-            test -s "$out"
-          }
-          dl_drive "${{ github.event.inputs.script_bundle_id }}" work/script.zip
-          unzip -o -q work/script.zip -d work/
-          dl_drive "1G-NMGKQQ3SsAkGCZTQ5pexa2M_Jzk-ee" work/v7_p1.zip
-          dl_drive "1t_bP_DHqt8SVb4gvQs3MzTegU7LD_lUG" work/sfx_p.zip
-          dl_drive "14nvfvjsSSJWZR94hirW1or2Q2GenGvAR" work/v16_d.zip
-          dl_drive "1kIB2SedtkCms7JkBkXVUqYEhYFk8QcYL" work/devan9.zip
-          dl_drive "1uhTJqpcGAKgRd52qvI0-lE9KGb09ent6" work/v18_p1.zip
-          unzip -o -q work/v7_p1.zip -d work/
-          unzip -o -q work/sfx_p.zip -d work/sfx_tmp/
-          find work/sfx_tmp -type f -name "*.wav" -exec cp {} work/EARSHOT_FOLEY_SFX/ \;
-          unzip -o -q work/v16_d.zip -d work/
-          unzip -o -q work/devan9.zip -d work/
-          unzip -o -q work/v18_p1.zip -d work/
-          if [ -f work/CringeEmpire_Hollywood_Score.mp3 ] && [ ! -f work/CringeEmpire_Hollywood_Score_Full.mp3 ]; then
-            cp work/CringeEmpire_Hollywood_Score.mp3 work/CringeEmpire_Hollywood_Score_Full.mp3
-          fi
-          for id in 924 40640 18296 4433; do
-            curl -fSL --retry 3 "https://assets.mixkit.co/videos/${id}/${id}-1080.mp4" -o "work/clips/mk_${id}.mp4"
-            ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "work/clips/mk_${id}.mp4" >/dev/null
-          done
-          dl_drive "17wFLrj-SYz_ur0F53c98HeYBVJmuZKUD" work/clips/dhootha_bogus.mp4
-          dl_drive "1o4C9FmZh8Xu0ivBwQ7cs4j3dmMju4QN-" work/clips/sam_views.mp4
-          dl_drive "1ViYHepJZsdz-P6c539k8cnzFpvXRbLDt" work/clips/shravan_truth.mp4
-          dl_drive "1PEPPOvMkBBi86sp597X2DKpB3c2TGfVT" work/clips/dhootha_stop.mp4
-          for mp4 in work/clips/*.mp4; do
-            ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$mp4" >/dev/null
-          done
+          set -euo pipefail
+          mkdir -p work
+          gdown "$BUNDLE_ID" -O work/bundle.zip
+          unzip -o work/bundle.zip -d .
 
-      - name: Render 2K 60fps Shard
+      - name: Fetch Reference Video & Extract 48kHz Stereo Audio Stem
+        if: inputs.ref_drive_id != ''
+        env:
+          REF_ID: ${{ inputs.ref_drive_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets/reference
+          if [ ! -f assets/reference/ref_audio_48k_stereo.wav ]; then
+            gdown "$REF_ID" -O assets/reference/ref_video.mp4
+            ffmpeg -y -i assets/reference/ref_video.mp4 -vn -ar 48000 -ac 2 assets/reference/ref_audio_48k_stereo.wav
+          fi
+
+      - name: Generate Missing Charon 1.10x Voiceover Tracks (Optional if GEMINI_API_KEY Set)
+        if: secrets.GEMINI_API_KEY != ''
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python generate_charon_110x_vo.py
+
+      - name: Dry-Run Asset & Timeline Pre-Flight Check
+        run: |
+          python assemble_upgraded_documentary.py --dry-run
+
+      - name: Render Upgraded Playwright 2K60 Motion Overlays
+        env:
+          TARGET_RES: ${{ inputs.resolution }}
+          TARGET_FPS: ${{ inputs.fps }}
         run: |
           set -o pipefail
-          python3 work/render_true_live_vfx_2k60.py ${{ matrix.shard }} work/out/shard_${{ matrix.shard }}.mp4 2>&1 | tee work/render.log
-          ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height,r_frame_rate -of default=noprint_wrappers=1 work/out/shard_${{ matrix.shard }}.mp4
+          mkdir -p renders/upgraded_work
+          W="${TARGET_RES%x*}"
+          H="${TARGET_RES#*x}"
+          python upgrade_ref_graphics_2k60.py --width "$W" --height "$H" --fps "$TARGET_FPS" 2>&1 | tee -a renders/upgraded_work/render.log
 
-      - name: Auto Error Summary on Failure
+      - name: Render Full Halftone Face-Tracked Cold Open & Upgraded Documentary
+        env:
+          TARGET_RES: ${{ inputs.resolution }}
+          TARGET_FPS: ${{ inputs.fps }}
+        run: |
+          set -o pipefail
+          W="${TARGET_RES%x*}"
+          H="${TARGET_RES#*x}"
+          OUT_MP4="renders/Kannada_Cringe_War_Upgraded_${W}x${H}_${TARGET_FPS}fps.mp4"
+          python assemble_upgraded_documentary.py --width "$W" --height "$H" --fps "$TARGET_FPS" --out "$OUT_MP4" 2>&1 | tee -a renders/upgraded_work/render.log
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,codec_name,sample_rate,channels -show_entries format=duration "$OUT_MP4" | tee -a renders/upgraded_work/render.log
+          ffmpeg -i "$OUT_MP4" -af ebur128=peak=true -f null - 2>&1 | tail -n 12 | tee -a renders/upgraded_work/render.log
+          sha256sum "$OUT_MP4" > renders/SHA256SUMS.txt
+
+      - name: Error Summary on Failure
         if: failure()
         run: |
-          echo "### Render Failure Log (Last 30 Lines)" >> $GITHUB_STEP_SUMMARY
-          tail -n 30 work/render.log >> $GITHUB_STEP_SUMMARY || true
+          echo "### Upgraded 2K60 Render Failure Log" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 35 renders/upgraded_work/render.log >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Shard
+      - name: Upload Final 2K60 Upgraded Documentary, OTIO & Checksums
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: oneclick-2k60-shard-${{ matrix.shard }}
-          path: work/out/shard_${{ matrix.shard }}.mp4
-          retention-days: 7
-
-  merge-preview:
-    needs: render-preview
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Install FFmpeg
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
-
-      - name: Download Shards
-        uses: actions/download-artifact@v4
-        with:
-          pattern: oneclick-2k60-shard-*
-          path: shards
-          merge-multiple: true
-
-      - name: Merge 2K 60fps Preview
-        run: |
-          set -e
-          rm -f concat.txt
-          for i in 0 1 2 3; do
-            test -s "shards/shard_${i}.mp4"
-            echo "file '$(pwd)/shards/shard_${i}.mp4'" >> concat.txt
-          done
-          ffmpeg -y -f concat -safe 0 -i concat.txt -c copy -movflags +faststart CringeEmpire_TrueLiveVFX_Preview_2K60.mp4
-          ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height,r_frame_rate -of default=noprint_wrappers=1 CringeEmpire_TrueLiveVFX_Preview_2K60.mp4
-
-      - name: Upload Final 2K 60fps Preview
-        uses: actions/upload-artifact@v4
-        with:
-          name: CringeEmpire_TrueLiveVFX_Preview_2K60
-          path: CringeEmpire_TrueLiveVFX_Preview_2K60.mp4
-          retention-days: 14
+          name: upgraded-kannada-cringe-war-${{ inputs.resolution }}-${{ inputs.fps }}fps
+          path: |
+            renders/Kannada_Cringe_War_Upgraded_*.mp4
+            renders/*.otio
+            renders/SHA256SUMS.txt
+            renders/upgraded_work/render.log
