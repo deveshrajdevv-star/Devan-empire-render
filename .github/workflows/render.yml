@@ -1,174 +1,51 @@
-name: Render Upgraded 2K 60FPS Kannada Documentary
+name: Render 2K 60FPS Kannada Documentary
 
 on:
   workflow_dispatch:
     inputs:
       resolution:
-        description: "Target output resolution"
-        type: choice
-        options:
-          - 2560x1440
-          - 1920x1080
-          - 1280x720
-        default: 2560x1440
+        description: "Resolution (e.g. 2560x1440 or 1280x720)"
+        default: "2560x1440"
         required: true
       fps:
-        description: "Target frame rate"
-        type: choice
-        options:
-          - "60"
-          - "30"
+        description: "Frame rate (60 or 30)"
         default: "60"
-        required: true
-      bundle_id:
-        description: "Google Drive File ID of zipped assets/ folder (required on ubuntu-latest unless committed)"
-        type: string
-        default: ""
-        required: false
-      ref_drive_id:
-        description: "Google Drive File ID of Reference Video (extracted cleanly on runner)"
-        type: string
-        default: "1MRxoPp1Dth94E5Gd3jWwafk97pTE4f06"
-        required: false
-      runner_target:
-        description: "Runner environment (ubuntu-latest or self-hosted)"
-        type: choice
-        options:
-          - ubuntu-latest
-          - self-hosted
-        default: ubuntu-latest
         required: true
 
 jobs:
-  validate-pipeline:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Verify Config Locks, Timeline JSON & Script Syntax
-        run: |
-          python -c "
-          import ast, json
-          cfg = json.load(open('config/DEVAN_DOCUMENTARY_MASTER_CONFIG.json', encoding='utf-8'))
-          assert cfg['locked_permanent_rules']['preserve_original_studio_background'] is True
-          assert cfg['locked_permanent_rules']['allow_transparent_host_cutouts'] is False
-          assert len(cfg['nine_emotions']) == 9
-          plan = json.load(open('config/upgraded_master_timeline.json', encoding='utf-8'))
-          assert len(plan['cold_open']['segments']) == 3
-          assert len(plan['reference_upgraded_scenes']) >= 16
-          for f in ['studio_3d_compositor.py', 'halftone_spotlight_tracker.py', 'upgrade_ref_graphics_2k60.py', 'assemble_upgraded_documentary.py']:
-              ast.parse(open(f, encoding='utf-8').read(), filename=f)
-          print('PIPELINE_VALIDATION_OK')
-          "
-
-  render-2k60:
-    needs: validate-pipeline
-    runs-on: ${{ inputs.runner_target }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install System Media Tools & Kannada/UI Fonts (Linux)
-        if: runner.os == 'Linux'
+      - name: Install FFmpeg, Fonts & Python Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg mediainfo fontconfig fonts-noto-core fonts-noto-extra fonts-inter curl unzip
+          sudo apt-get install -y ffmpeg fontconfig fonts-noto-core fonts-noto-extra fonts-inter curl
           mkdir -p ~/.local/share/fonts
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/anekkannada/AnekKannada%5Bwdth%2Cwght%5D.ttf" -o ~/.local/share/fonts/AnekKannada.ttf || true
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Bold.ttf" -o ~/.local/share/fonts/JetBrainsMono-Bold.ttf || true
           fc-cache -fv
-
-      - name: Install Headless OpenCV, Audio, OTIO & Playwright Chromium
-        run: |
-          python -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless || true
-          python -m pip install --no-cache-dir "opencv-python-headless>=4.10,<4.12" numpy soundfile pyloudnorm pedalboard opentimelineio playwright gdown yt-dlp requests
-          python -c "import cv2; c1=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml'); assert not c1.empty()"
+          python -m pip install --no-cache-dir -r requirements.txt
           playwright install --with-deps chromium
 
-      - name: Fetch Project Media Bundle (Google Drive)
-        if: inputs.bundle_id != ''
-        env:
-          BUNDLE_ID: ${{ inputs.bundle_id }}
-        run: |
-          set -euo pipefail
-          mkdir -p work
-          gdown "$BUNDLE_ID" -O work/bundle.zip
-          unzip -o work/bundle.zip -d .
-
-      - name: Fetch Reference Video & Extract 48kHz Stereo Audio Stem
-        if: inputs.ref_drive_id != ''
-        env:
-          REF_ID: ${{ inputs.ref_drive_id }}
-        run: |
-          set -euo pipefail
-          mkdir -p assets/reference
-          if [ ! -f assets/reference/ref_audio_48k_stereo.wav ]; then
-            gdown "$REF_ID" -O assets/reference/ref_video.mp4
-            ffmpeg -y -i assets/reference/ref_video.mp4 -vn -ar 48000 -ac 2 assets/reference/ref_audio_48k_stereo.wav
-          fi
-
-      - name: Generate Missing Charon 1.10x Voiceover Tracks (Optional if GEMINI_API_KEY Set)
-        if: secrets.GEMINI_API_KEY != ''
+      - name: Render 2K 60FPS Documentary
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          python generate_charon_110x_vo.py
-
-      - name: Dry-Run Asset & Timeline Pre-Flight Check
-        run: |
-          python assemble_upgraded_documentary.py --dry-run
-
-      - name: Render Upgraded Playwright 2K60 Motion Overlays
-        env:
           TARGET_RES: ${{ inputs.resolution }}
           TARGET_FPS: ${{ inputs.fps }}
         run: |
-          set -o pipefail
-          mkdir -p renders/upgraded_work
           W="${TARGET_RES%x*}"
           H="${TARGET_RES#*x}"
-          python upgrade_ref_graphics_2k60.py --width "$W" --height "$H" --fps "$TARGET_FPS" 2>&1 | tee -a renders/upgraded_work/render.log
+          python make_documentary.py --dry-run
+          python make_documentary.py --width "$W" --height "$H" --fps "$TARGET_FPS"
 
-      - name: Render Full Halftone Face-Tracked Cold Open & Upgraded Documentary
-        env:
-          TARGET_RES: ${{ inputs.resolution }}
-          TARGET_FPS: ${{ inputs.fps }}
-        run: |
-          set -o pipefail
-          W="${TARGET_RES%x*}"
-          H="${TARGET_RES#*x}"
-          OUT_MP4="renders/Kannada_Cringe_War_Upgraded_${W}x${H}_${TARGET_FPS}fps.mp4"
-          python assemble_upgraded_documentary.py --width "$W" --height "$H" --fps "$TARGET_FPS" --out "$OUT_MP4" 2>&1 | tee -a renders/upgraded_work/render.log
-          ffprobe -v error -show_entries stream=width,height,r_frame_rate,codec_name,sample_rate,channels -show_entries format=duration "$OUT_MP4" | tee -a renders/upgraded_work/render.log
-          ffmpeg -i "$OUT_MP4" -af ebur128=peak=true -f null - 2>&1 | tail -n 12 | tee -a renders/upgraded_work/render.log
-          sha256sum "$OUT_MP4" > renders/SHA256SUMS.txt
-
-      - name: Error Summary on Failure
-        if: failure()
-        run: |
-          echo "### Upgraded 2K60 Render Failure Log" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 35 renders/upgraded_work/render.log >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload Final 2K60 Upgraded Documentary, OTIO & Checksums
-        if: always()
+      - name: Upload Final Video & Premiere Timeline
         uses: actions/upload-artifact@v4
         with:
-          name: upgraded-kannada-cringe-war-${{ inputs.resolution }}-${{ inputs.fps }}fps
-          path: |
-            renders/Kannada_Cringe_War_Upgraded_*.mp4
-            renders/*.otio
-            renders/SHA256SUMS.txt
-            renders/upgraded_work/render.log
+          name: upgraded-kannada-documentary
+          path: renders/
