@@ -11,6 +11,13 @@ on:
         description: "Frame rate (60 or 30)"
         default: "60"
         required: true
+      shards:
+        description: "Parallel GitHub runner shards (20 = fastest, 7 = 7-act)"
+        type: choice
+        default: "20"
+        options:
+          - "20"
+          - "7"
       devan_bundle_id:
         description: "Optional Google Drive File ID of assets.zip (if not uploaded to repo)"
         default: ""
@@ -20,8 +27,23 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - name: Build Shard Matrix (${{ inputs.shards }} shards)
+        id: gen
+        run: |
+          python3 -c 'import json; n = int("${{ inputs.shards }}" or "20"); print("matrix=" + json.dumps([str(i) for i in range(n)]))' >> "$GITHUB_OUTPUT"
+
+  render_shards:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout repository (SHA-1 & SHA-256 safe)
         env:
@@ -56,16 +78,73 @@ jobs:
           python -m gdown "$BID" -O assets_bundle.zip
           unzip -o assets_bundle.zip -d .
 
-      - name: Render 2K 60FPS Documentary
+      - name: Validate Overlay DOM on Shard 0
+        if: matrix.shard == '0'
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TARGET_RES: ${{ inputs.resolution }}
           TARGET_FPS: ${{ inputs.fps }}
         run: |
           W="${TARGET_RES%x*}"
           H="${TARGET_RES#*x}"
-          python make_documentary.py --dry-run
-          python make_documentary.py --width "$W" --height "$H" --fps "$TARGET_FPS"
+          python make_documentary.py --dry-run --width "$W" --height "$H" --fps "$TARGET_FPS"
+
+      - name: Render Shard ${{ matrix.shard }} / ${{ inputs.shards }}
+        env:
+          TARGET_RES: ${{ inputs.resolution }}
+          TARGET_FPS: ${{ inputs.fps }}
+        run: |
+          W="${TARGET_RES%x*}"
+          H="${TARGET_RES#*x}"
+          python make_documentary.py --shard-index "${{ matrix.shard }}" --shard-total "${{ inputs.shards }}" --width "$W" --height "$H" --fps "$TARGET_FPS"
+
+      - name: Upload Shard Scenes
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            _work/S*.mp4
+            _work/meta_*.json
+          if-no-files-found: ignore
+          retention-days: 1
+
+  assemble:
+    needs: render_shards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-1 & SHA-256 safe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Minimal Assemble Tools
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          python -m pip install --no-cache-dir opencv-python-headless numpy opentimelineio playwright
+
+      - name: Download All Sharded Scenes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: _work
+          merge-multiple: true
+
+      - name: Assemble 2K 60FPS Master + -14 LUFS Audio + OTIO
+        env:
+          TARGET_RES: ${{ inputs.resolution }}
+          TARGET_FPS: ${{ inputs.fps }}
+        run: |
+          W="${TARGET_RES%x*}"
+          H="${TARGET_RES#*x}"
+          python make_documentary.py --assemble-only --width "$W" --height "$H" --fps "$TARGET_FPS"
+          ls -lh renders/
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height,r_frame_rate,sample_rate,channels -of default=noprint_wrappers=1 renders/*.mp4
 
       - name: Upload Final Video & Premiere Timeline
         uses: actions/upload-artifact@v4
