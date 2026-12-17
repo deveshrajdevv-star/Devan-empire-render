@@ -1,18 +1,19 @@
 """
-Turbo 2K 60FPS Kannada Investigative Documentary Engine (GitHub Actions Optimized ~5 min render)
-- Matches Google Drive Reference (1MRxoPp1Dth94E5Gd3jWwafk97pTE4f06) + Upgraded Graphics
-- Investigative Mystery Cold Open with 5 Rapid Halftone Proof Flashes
-- Halftone Dot-Matrix Spotlight with Live Motion Face-Tracking
-- Permanent DEVAN Intact Studio 3D Compositor (zero background removal / cutouts)
+DEVAN Fact-Check Investigative Documentary Engine (2K 60FPS Parallel GitHub Actions)
+- Original Fact-Check Structure: 52s Mystery Cold Open + Acts 1-5 + 3 Halftone Face-Tracked Proof Clips
+- 100% Unique Visual Beats: Enforces zero shot/clip reuse across all 65+ micro-cuts
+- Word-by-Word Kinetic Kannada Subtitles + Heavy Animated Canvas/CSS3D VFX
+- Intact DEVAN 3D Multi-Layer Studio A-Roll (all 9 emotions, background 100% preserved)
+- Real Studio Pack LUTs + Peak-Aligned SFX + Sidechain-Ducked 122 BPM BGM -> -14 LUFS 48kHz Stereo
 """
 
 import argparse
-import base64
+import concurrent.futures
+import json
 import math
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import cv2
@@ -20,61 +21,56 @@ import numpy as np
 import opentimelineio as otio
 from playwright.sync_api import sync_playwright
 
+from vfx_graphics import get_all_scene_overlays
+
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 INTACT_DIR = ASSETS / "devan_intact"
-PROOFS_DIR = ASSETS / "proofs"
+SHOTS_DIR = ASSETS / "shots"
 VO_DIR = ASSETS / "vo"
-DL_DIR = ROOT / "_dl_cache"
+SFX_DIR = ASSETS / "sfx"
+LUTS_DIR = ASSETS / "luts"
 WORK_DIR = ROOT / "_work"
 OUT_DIR = ROOT / "renders"
 
-REF_DRIVE_ID = "1MRxoPp1Dth94E5Gd3jWwafk97pTE4f06"
-
-COLD_OPEN_VO_TEXT = {
-    "H01": "ಬೆಳಗ್ಗೆ ಎದ್ದು ಯೂಟ್ಯೂಬ್ ಓಪನ್ ಮಾಡಿದ್ರೆ ಸಾಕು — ಇಡೀ ಕರ್ನಾಟಕದ ಫೀಡ್‌ನಲ್ಲಿ ಒಂದೇ ಸದ್ದು...",
-    "H02": "ಒಬ್ಬ ಕ್ಯಾಮೆರಾ ಮುಂದೆ ಅಳ್ತಾವ್ನೆ, ಇನ್ನೊಬ್ಬ ಲೈವ್‌ನಲ್ಲಿ ಬೈತಾವ್ನೆ, ಮತ್ತೊಬ್ಬ ಕಾಲ್ ರೆಕಾರ್ಡ್ ಲೀಕ್ ಮಾಡ್ತಾವ್ನೆ!",
-    "H03": "ಸ್ಯಾಮ್ ಸಮೀರ್, ಮಧು ಗೌಡ, ನಿಖಿಲ್ ನಿಶಾ, ಎಸ್.ಎಂ.ಆರ್, ದೂತ ಸಮೀರ್ ಎಂ.ಡಿ, ಡಾಕ್ಟರ್ ಬ್ರೋ — ಪ್ರತೀ ವಾರ ಹೊಸ ಕಾಂಟ್ರವರ್ಸಿ, ಪ್ರತೀ ದಿನ ಕಮೆಂಟ್ ವಾರ್!",
-}
-
-# Tuple: (id, start, end, visual_source, chapter_label, overlay_is_animated)
-REF_SCENES = [
-    ("U01_TITLE", 0.00, 3.20, "proc:red_pulse", "01 // THE 18-DAY WAR", True),
-    ("U02_CRINGE_27L", 3.20, 14.80, "clip:dhootha_bogus@1.0", "02 // DOSSIER #01 (27 LAKH)", True),
-    ("U03_BOGUS_42L", 14.80, 19.67, "clip:dhootha_bogus@9.0", "03 // DOSSIER #02 (42 LAKH)", True),
-    ("PROOF_A_SAM", 1.35, 7.70, "halftone_box:sam_sameer_real", "HALFTONE PROOF A // SAM SAMEER ORIGINAL (-14 LUFS)", False),
-    ("U04_PARADOX", 19.67, 24.50, "devan:07_curiosity_thinking->01_suspicion_stop", "04 // THE 114 CRORE PARADOX", False),
-    ("U05_BAR_AUDIT", 24.50, 34.80, "proc:teal_grid", "05 // LIVE CHANNEL AUDIT", True),
-    ("U06_SHRAVAN_49X", 34.80, 42.47, "proc:crimson_pulse", "06 // 49x ALGORITHM OUTLIER", True),
-    ("U07_TWO_CAMPS", 42.47, 49.50, "clip:dr_bro@1.0", "07 // THE TWO CAMPS", False),
-    ("U08_EIGHT_CREATORS", 49.50, 58.00, "proc:teal_grid", "08 // 8 CREATORS ONE MATRIX", False),
-    ("U09_TIMELINE_18DAY", 58.00, 73.00, "proc:gold_wave", "09 // NOV 26 - DEC 13 WAVE", True),
-    ("U10_THREE_QUESTIONS", 73.00, 82.50, "devan:06_shock_surprise", "10 // 3 UNASKED QUESTIONS", False),
-    ("U11_Q1_MIRROR", 82.50, 90.50, "proc:blue_scan", "11 // Q1 ALGORITHM MIRROR", False),
-    ("PROOF_B_MADHU", 0.30, 8.75, "halftone_box:madhu_nikhil", "HALFTONE PROOF B // NIKHIL & MADHU (-14 LUFS)", False),
-    ("U12_Q2_VALUE", 90.50, 96.90, "proc:teal_grid", "12 // Q2 VALUE VS ENTERTAINMENT", False),
-    ("U13_Q3_BOOK_MATH", 96.90, 106.00, "proc:gold_wave", "13 // Q3 HIDDEN MONEY LEDGER", False),
-    ("U14_ZERO_BIAS", 106.00, 115.50, "devan:02_neutral_serious", "14 // JOURNALISTIC STANDARD", False),
-    ("U15_KARNATAKA_MAP", 115.50, 122.20, "proc:blue_scan", "15 // KARNATAKA ECOSYSTEM MAP", True),
-    ("U16_VERDICT", 122.20, 125.50, "devan:01_suspicion_stop->09_approval_thumbsup", "16 // YOUR FINAL VERDICT", False),
+# Each scene maps 1 VO/Proof entry -> fast 1-2s unique beats (ZERO shot reuse allowed!)
+# Format: (scene_id, is_proof, [beats: (kind, target, dur_or_rem, lut_or_label)])
+SCENES = [
+    ("H01", False, [("broll", "phone_01", 1.75, "investigative_teal_slate.cube"), ("hf_flash", "madhu_flash_01", 1.80, "FLASH 01 // VIRAL DRAMA"), ("devan", "07_curiosity_thinking", None, "roaster_punchy_contrast.cube")]),
+    ("H02", False, [("hf_flash", "madhu_flash_02", 1.50, "FLASH 02 // TEARS FOR CLOUT"), ("hf_flash", "smr_flash_01", 1.50, "FLASH 03 // LIVE 7,036"), ("hf_flash", "sam_flash_01", 1.45, "FLASH 04 // REPLY WAR"), ("devan", "05_frustration_facepalm", None, "roaster_punchy_contrast.cube")]),
+    ("H03", False, [("hf_flash", "dhootha_01", 1.75, "FLASH 05 // @DHOOTHA 4.5M"), ("broll", "drbro_01", 1.75, "investigative_teal_slate.cube"), ("broll", "comm_01", 1.75, "roaster_punchy_contrast.cube"), ("devan", "06_shock_surprise", None, "roaster_punchy_contrast.cube")]),
+    ("H04", False, [("devan", "01_suspicion_stop", 2.15, "roaster_punchy_contrast.cube"), ("broll", "lux_01", 2.10, "warm_cinematic_clean.cube"), ("broll", "gavel_01", 2.10, "investigative_teal_slate.cube"), ("devan", "03_confidence_pointing", None, "roaster_punchy_contrast.cube")]),
+    ("H05", False, [("broll", "net_01", 2.45, "investigative_teal_slate.cube"), ("broll", "teen_01", 2.45, "warm_cinematic_clean.cube"), ("broll", "net_02", 2.45, "investigative_teal_slate.cube"), ("devan", "08_concern_nervous", 2.20, "roaster_punchy_contrast.cube"), ("devan", "04_confidence_crossed", None, "roaster_punchy_contrast.cube")]),
+    ("H06_TITLE", False, [("devan", "02_neutral_serious", 1.55, "roaster_punchy_contrast.cube"), ("broll_rgb", "edit_01", None, "investigative_teal_slate.cube")]),
+    ("L01", False, [("broll", "cam_01", 2.20, "roaster_punchy_contrast.cube"), ("devan", "02_neutral_serious", 2.40, "roaster_punchy_contrast.cube"), ("broll", "cam_02", None, "investigative_teal_slate.cube")]),
+    ("L02", False, [("broll", "phone_02", 1.80, "investigative_teal_slate.cube"), ("broll", "comm_02", 1.80, "roaster_punchy_contrast.cube"), ("broll", "dhootha_02", 1.80, "investigative_teal_slate.cube"), ("devan", "05_frustration_facepalm", None, "roaster_punchy_contrast.cube")]),
+    ("L03", False, [("devan", "01_suspicion_stop", 2.20, "roaster_punchy_contrast.cube"), ("broll", "net_03", 2.10, "investigative_teal_slate.cube"), ("devan", "07_curiosity_thinking", None, "roaster_punchy_contrast.cube")]),
+    ("L04", False, [("broll", "lux_02", 2.20, "warm_cinematic_clean.cube"), ("broll", "comm_03", 2.20, "roaster_punchy_contrast.cube"), ("broll", "net_04", 2.20, "investigative_teal_slate.cube"), ("devan", "03_confidence_pointing", None, "roaster_punchy_contrast.cube")]),
+    ("PROOF_01", True, [("hf_box", "madhu_proof", None, "PROOF CLIP 01 // NIKHIL NISHA & MADHU GOWDA (-14 LUFS)")]),
+    ("L05", False, [("devan", "03_confidence_pointing", 2.50, "roaster_punchy_contrast.cube"), ("broll", "lux_03", 2.60, "warm_cinematic_clean.cube"), ("broll", "dhootha_03", None, "investigative_teal_slate.cube")]),
+    ("L06", False, [("devan", "07_curiosity_thinking", 2.45, "roaster_punchy_contrast.cube"), ("broll", "net_05", None, "investigative_teal_slate.cube")]),
+    ("L07", False, [("broll", "edit_02", 2.40, "investigative_teal_slate.cube"), ("broll_rgb", "net_06", 4.65, "investigative_teal_slate.cube"), ("devan", "06_shock_surprise", None, "roaster_punchy_contrast.cube")]),
+    ("L08", False, [("broll", "comm_04", 2.75, "roaster_punchy_contrast.cube"), ("broll", "net_07", 2.75, "investigative_teal_slate.cube"), ("devan", "02_neutral_serious", None, "roaster_punchy_contrast.cube")]),
+    ("PROOF_02", True, [("hf_box", "sam_proof", None, "PROOF CLIP 02 // SAM SAMEER ORIGINAL REPLY (-14 LUFS)")]),
+    ("L09", False, [("devan", "02_neutral_serious", 2.55, "roaster_punchy_contrast.cube"), ("broll", "edit_03", 2.55, "investigative_teal_slate.cube"), ("devan", "01_suspicion_stop", None, "roaster_punchy_contrast.cube")]),
+    ("PROOF_03", True, [("hf_box", "smr_proof", None, "PROOF CLIP 03 // SMR CONTROVERSY DUAL-FACE (-14 LUFS)")]),
+    ("L10", False, [("broll", "lux_04", 2.90, "warm_cinematic_clean.cube"), ("broll", "teen_02", 2.90, "investigative_teal_slate.cube"), ("devan", "04_confidence_crossed", None, "roaster_punchy_contrast.cube")]),
+    ("L11", False, [("broll_rgb", "gavel_02", 2.90, "investigative_teal_slate.cube"), ("broll", "gavel_03", 2.90, "warm_cinematic_clean.cube"), ("devan", "08_concern_nervous", None, "roaster_punchy_contrast.cube")]),
+    ("L12", False, [("broll_rgb", "teen_03", 5.20, "investigative_teal_slate.cube"), ("devan", "08_concern_nervous", None, "roaster_punchy_contrast.cube")]),
+    ("L13", False, [("broll", "net_08", 3.00, "investigative_teal_slate.cube"), ("broll", "smr_flash_02", 2.90, "roaster_punchy_contrast.cube"), ("devan", "07_curiosity_thinking", None, "roaster_punchy_contrast.cube")]),
+    ("L14", False, [("broll", "lux_05", 3.00, "warm_cinematic_clean.cube"), ("broll", "gavel_04", 2.90, "investigative_teal_slate.cube"), ("devan", "05_frustration_facepalm", None, "roaster_punchy_contrast.cube")]),
+    ("L15", False, [("devan", "04_confidence_crossed", 4.90, "roaster_punchy_contrast.cube"), ("devan", "03_confidence_pointing", None, "roaster_punchy_contrast.cube")]),
+    ("L16", False, [("broll", "edit_04", 5.20, "investigative_teal_slate.cube"), ("devan", "02_neutral_serious", None, "roaster_punchy_contrast.cube")]),
+    ("L17", False, [("devan", "04_confidence_crossed", 4.50, "roaster_punchy_contrast.cube"), ("devan", "09_approval_thumbsup", None, "warm_cinematic_clean.cube")]),
 ]
-
-YT_FALLBACK = {
-    "sam_sameer_real": ("https://www.youtube.com/watch?v=AHWZCDOvbBI", "*0:07-0:17"),
-    "madhu_nikhil": ("ytsearch1:Nikhil Nisha Vlogs Madhu Gowda Emotional Prank", "*0:00-0:12"),
-    "smr_controversy": ("ytsearch1:SMR Gaming Kannada live controversy", "*0:10-0:16"),
-    "dhootha_bogus": ("ytsearch1:Dhootha Sameer MD Bogus Vloggers Exposed", "*0:03-0:18"),
-    "dr_bro": ("ytsearch1:Dr Bro Gagan Kannada latest vlog", "*0:10-0:20"),
-}
 
 
 def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def run_cmd(cmd: list[str], quiet: bool = True) -> None:
-    kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}
-    subprocess.run(cmd, check=True, **kw)
+def run_cmd(cmd: list[str]) -> None:
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT))
 
 
 def probe_dur(path: Path) -> float:
@@ -84,83 +80,6 @@ def probe_dur(path: Path) -> float:
             text=True,
         ).strip()
     )
-
-
-def ensure_procedural_backdrop(tag: str, dur: float, out_mp4: Path, w: int, h: int, fps: int) -> Path:
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    pal = {
-        "red_pulse": ("#09040a", "geq=r='12+10*sin(T*2+X/90)':g='5':b='10+8*cos(T+Y/90)'"),
-        "crimson_pulse": ("#0a050b", "geq=r='16+12*sin(T*2.4+Y/80)':g='6':b='14'"),
-        "gold_wave": ("#08080e", "geq=r='18+10*sin(T+X/110)':g='14+6*sin(T+X/110)':b='12'"),
-        "blue_scan": ("#050912", "geq=r='6':g='14+8*cos(T*1.6+Y/85)':b='24+12*sin(T+X/100)'"),
-    }.get(tag, ("#050a10", "geq=r='6':g='16+10*sin(T*1.8+X/95)':b='22+10*cos(T+Y/95)'"))
-    run_cmd([
-        "ffmpeg", "-y", "-f", "lavfi",
-        "-i", f"color=c={pal[0]}:s=480x270:r={min(30, fps)}:d={dur:.3f},{pal[1]}",
-        "-vf", f"scale={w}:{h}:flags=bilinear,fps={fps},vignette=PI/4.5,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(out_mp4),
-    ])
-    return out_mp4
-
-
-def prepare_media_and_audio(dry_run: bool = False) -> tuple[Path, dict[str, Path]]:
-    DL_DIR.mkdir(parents=True, exist_ok=True)
-    VO_DIR.mkdir(parents=True, exist_ok=True)
-    ref_mp4 = DL_DIR / "ref_video.mp4"
-    ref_wav = DL_DIR / "ref_audio_48k_stereo.wav"
-
-    if not dry_run:
-        if not ref_mp4.exists():
-            log("Downloading Google Drive reference video...")
-            run_cmd([sys.executable, "-m", "gdown", REF_DRIVE_ID, "-O", str(ref_mp4)], quiet=False)
-        if not ref_wav.exists():
-            run_cmd(["ffmpeg", "-y", "-i", str(ref_mp4), "-vn", "-ar", "48000", "-ac", "2", str(ref_wav)])
-
-    clips: dict[str, Path] = {}
-    for k, (query, sec) in YT_FALLBACK.items():
-        bundled = PROOFS_DIR / f"{k}.mp4"
-        if bundled.exists() and bundled.stat().st_size > 10_000:
-            clips[k] = bundled
-            continue
-        dst = DL_DIR / f"{k}.mp4"
-        if not dst.exists() and not dry_run:
-            try:
-                log(f"Downloading fallback clip {k}...")
-                subprocess.run(
-                    ["yt-dlp", query, "--download-sections", sec, "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]", "--merge-output-format", "mp4", "-o", str(dst), "--no-warnings"],
-                    check=True, timeout=60,
-                )
-            except Exception as exc:
-                log(f"[warn] yt-dlp blocked for {k}: {exc}")
-                run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#0f172a:s=960x540:r=30:d=15", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=15", "-c:v", "libx264", "-c:a", "aac", str(dst)])
-        clips[k] = dst
-
-    for key, text in COLD_OPEN_VO_TEXT.items():
-        wav = VO_DIR / f"{key}.wav"
-        if wav.exists() and wav.stat().st_size > 2000 or dry_run:
-            continue
-        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if api_key:
-            import requests
-            r = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json={"model": "gemini-3.8-flash-tts", "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": "Real human Bengaluru Kannada documentary narrator, urgent cold open"}]}]}], "response_format": {"type": "audio"}, "generation_config": {"speech_config": [{"voice": "Charon"}]}},
-                timeout=45,
-            )
-            if r.status_code == 200:
-                raw = wav.with_name(key + "_raw.wav")
-                b64 = next(c["data"] for s in r.json().get("outputs", []) for c in s.get("content", []) if c.get("type") == "audio")
-                raw.write_bytes(base64.b64decode(b64))
-                run_cmd(["ffmpeg", "-y", "-i", str(raw), "-af", "atempo=1.10,highpass=f=75", "-ar", "48000", "-ac", "2", str(wav)])
-                raw.unlink(missing_ok=True)
-                continue
-        mp3 = wav.with_suffix(".mp3")
-        run_cmd(["edge-tts", "--voice", "kn-IN-GaganNeural", "--rate=+10%", "--text", text, "--write-media", str(mp3)])
-        run_cmd(["ffmpeg", "-y", "-i", str(mp3), "-ar", "48000", "-ac", "2", str(wav)])
-        mp3.unlink(missing_ok=True)
-
-    return ref_wav, clips
 
 
 def make_halftone_dots(w: int, h: int, step: int) -> np.ndarray:
@@ -173,18 +92,17 @@ def make_halftone_dots(w: int, h: int, step: int) -> np.ndarray:
     return grid
 
 
-def render_halftone_spotlight(src: Path, ss: float, ee: float, out_mp4: Path, label: str, mode: str, out_w: int, out_h: int, out_fps: int, keep_audio: bool) -> Path:
-    """Halftone Dot-Matrix Spotlight + Motion Face Live Tracking rendered cleanly at 720p30 -> scaled Lanczos to 2K60."""
+def render_halftone_spotlight(shot_name: str, dur: float | None, out_mp4: Path, label: str, mode: str, out_w: int, out_h: int, out_fps: int, keep_audio: bool) -> Path:
+    src = SHOTS_DIR / f"{shot_name}.mp4"
     rw, rh, rfps = 1280, 720, min(30, out_fps)
     tmp_trim = out_mp4.with_name(out_mp4.stem + "_trim.mp4")
     tmp_vid = out_mp4.with_name(out_mp4.stem + "_vid.mp4")
-    dur = max(0.4, ee - ss)
 
-    cmd = ["ffmpeg", "-y", "-ss", f"{ss:.3f}", "-t", f"{dur:.3f}", "-i", str(src), "-vf", f"fps={rfps}"]
-    if keep_audio:
-        cmd += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000,aformat=channel_layouts=stereo", "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k"]
-    else:
-        cmd += ["-an"]
+    cmd = ["ffmpeg", "-y", "-i", str(src)]
+    if dur is not None:
+        cmd += ["-t", f"{dur:.3f}"]
+    cmd += ["-vf", f"fps={rfps}"]
+    cmd += (["-c:a", "copy"] if keep_audio else ["-an"])
     run_cmd(cmd + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", str(tmp_trim)])
 
     frontal = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
@@ -211,8 +129,7 @@ def render_halftone_spotlight(src: Path, ss: float, ee: float, out_mp4: Path, la
 
     cap = cv2.VideoCapture(str(tmp_trim))
     writer = cv2.VideoWriter(str(tmp_vid), cv2.VideoWriter_fourcc(*"mp4v"), rfps, (rw, rh))
-    scx, scy, sr = 0.50, 0.42, 0.22
-    fi = 0
+    scx, scy, sr, fi = 0.50, 0.42, 0.22, 0
 
     while True:
         ok, frame = cap.read()
@@ -240,7 +157,7 @@ def render_halftone_spotlight(src: Path, ss: float, ee: float, out_mp4: Path, la
             ht = gb * (0.30 + 0.45 * dots[:, :, None]) + np.array([12, 8, 36], dtype=np.float32) * dots[:, :, None]
             canvas = np.clip(scaled * alpha + ht * (1.0 - alpha), 0, 255).astype(np.uint8)
             cv2.circle(canvas, (int(round(fxp)), int(round(fyp))), int(round(spr * 0.72)), (92, 198, 255), 3, cv2.LINE_AA)
-            cv2.putText(canvas, label, (48, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 224, 130), 2, cv2.LINE_AA)
+            cv2.putText(canvas, label, (48, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (255, 224, 130), 2, cv2.LINE_AA)
         else:
             cw = fh * 1.6 if (fw / fh >= 1.6) else fw
             ch = fh if (fw / fh >= 1.6) else fw / 1.6
@@ -280,10 +197,9 @@ def render_halftone_spotlight(src: Path, ss: float, ee: float, out_mp4: Path, la
     return out_mp4
 
 
-def render_intact_devan_3d(emotion_key: str, dur: float, out_mp4: Path, out_w: int, out_h: int, out_fps: int, zoom=(1.02, 1.08), pan=(-8.0, 8.0)) -> Path:
-    """Non-destructive 3D depth camera warp computed at 1080p for speed and scaled Lanczos to 2K60."""
+def render_intact_devan_3d(emotion_key: str, dur: float, out_mp4: Path, out_w: int, out_h: int, out_fps: int, lut: str) -> Path:
     img = cv2.imread(str(INTACT_DIR / f"{emotion_key}.png"))
-    assert img is not None, f"Missing locked intact DEVAN frame: {emotion_key}.png"
+    assert img is not None, f"Missing DEVAN intact frame: {emotion_key}.png"
     rw, rh, rfps = min(1920, out_w), min(1080, out_h), min(30, out_fps)
     base = cv2.resize(img, (rw, rh), interpolation=cv2.INTER_LANCZOS4).astype(np.float32)
     soft = cv2.GaussianBlur(base, (0, 0), sigmaX=max(1.2, rw / 640.0))
@@ -297,101 +213,33 @@ def render_intact_devan_3d(emotion_key: str, dur: float, out_mp4: Path, out_w: i
     src_quad = np.float32([[0, 0], [rw, 0], [rw, rh], [0, rh]])
     for i in range(n):
         ep = 0.5 - 0.5 * math.cos(math.pi * i / max(1, n - 1))
-        sc = zoom[0] + (zoom[1] - zoom[0]) * ep
-        px = (pan[0] + (pan[1] - pan[0]) * ep) * (rw / 1280.0)
+        sc = 1.02 + 0.07 * ep
+        px = (-8.0 + 16.0 * ep) * (rw / 1280.0)
         ix, iy = (1.0 - 1.0 / sc) * rw * 0.5, (1.0 - 1.0 / sc) * rh * 0.44
         sh = max(-ix * 0.85, min(ix * 0.85, -px / sc))
         dst = np.float32([[ix + sh, iy], [rw - ix + sh, iy], [rw - ix + sh, rh - (1.0 - 1.0 / sc) * rh * 0.12], [ix + sh, rh - (1.0 - 1.0 / sc) * rh * 0.12]])
         M = cv2.getPerspectiveTransform(dst, src_quad)
         writer.write(np.clip(cv2.warpPerspective(layered, M, (rw, rh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT101), 0, 255).astype(np.uint8))
     writer.release()
-    run_cmd(["ffmpeg", "-y", "-i", str(tmp), "-vf", f"scale={out_w}:{out_h}:flags=lanczos,fps={out_fps},eq=contrast=1.05:saturation=1.06,vignette=PI/5.2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(out_mp4)])
+    lut_f = f"lut3d=file='assets/luts/{lut}'," if (LUTS_DIR / lut).exists() else ""
+    run_cmd(["ffmpeg", "-y", "-i", str(tmp), "-vf", f"scale={out_w}:{out_h}:flags=lanczos,fps={out_fps},{lut_f}vignette=PI/5.2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(out_mp4)])
     tmp.unlink(missing_ok=True)
     return out_mp4
 
 
-def overlay_html(w: int, chapter: str, css: str, html: str, js: str) -> str:
-    sf = w / 1280.0
-    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
-*{{box-sizing:border-box;margin:0;padding:0;}}
-html,body{{width:1280px;height:720px;overflow:hidden;background:transparent;font-family:'Anek Kannada','Noto Sans Kannada','Inter',sans-serif;color:#f8fafc;transform:scale({sf:.6f});transform-origin:top left;}}
-.mono{{font-family:'JetBrains Mono',monospace;}}
-.pill{{position:absolute;left:40px;top:26px;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:rgba(10,14,24,0.88);border:1px solid rgba(251,191,36,0.45);font-size:12px;letter-spacing:1.3px;color:#fde68a;}}
-.pill .dot{{width:8px;height:8px;border-radius:50%;background:#ef4444;}}
-{css}</style></head><body><div class="pill mono"><span class="dot"></span>{chapter}</div>{html}<script>
-function clamp(v,a,b){{return Math.max(a,Math.min(b,v));}}
-function easeOut(x){{return 1-Math.pow(1-x,3);}}
-function easeBack(x){{const c=1.7,k=c+1;return 1+k*Math.pow(x-1,3)+c*Math.pow(x-1,2);}}
-{js}</script></body></html>"""
-
-
-def build_overlay_map(w: int) -> dict[str, str]:
-    return {
-        "CO_01": overlay_html(w, "COLD OPEN // FEED AUDIT", ".lt{position:absolute;left:40px;bottom:26px;background:rgba(10,14,24,0.92);border-left:5px solid #fbbf24;border-radius:12px;padding:12px 22px;opacity:0;}", '<div class="lt" id="lt"><div class="mono" style="font-size:11px;color:#fde68a;">INVESTIGATIVE ANCHOR</div><div style="font-size:25px;font-weight:800;">ದೇವನ್ (NAME IS DEVAN)</div></div>', "window.setTime=(t)=>{document.getElementById('lt').style.opacity=easeOut(clamp((t-3.6)/0.3,0,1));};"),
-        "CO_02": overlay_html(w, "COLD OPEN // LIVE PROOF FLASHES", ".b{position:absolute;right:40px;bottom:34px;background:rgba(12,16,28,0.92);border-left:5px solid #ef4444;border-radius:10px;padding:10px 18px;opacity:0;}", '<div class="b" id="b0"><div style="font-size:20px;font-weight:800;">VIRAL CONTROVERSY LOOP</div></div>', "window.setTime=(t)=>{document.getElementById('b0').style.opacity=clamp((t-0.3)/0.3,0,1)*(1-clamp((t-4.5)/0.3,0,1));};"),
-        "CO_03": overlay_html(w, "COLD OPEN // INVESTIGATION BEGINS", ".c{position:absolute;left:36px;bottom:32px;background:rgba(12,16,28,0.92);border-left:5px solid #fbbf24;border-radius:12px;padding:14px 18px;opacity:0;}", '<div class="c" id="c"><div style="font-size:22px;font-weight:800;">ಪ್ರತೀ ವಾರ ಹೊಸ ಜಗಳ — ಪ್ರತೀ ದಿನ ಕಮೆಂಟ್ ವಾರ್!</div></div>', "window.setTime=(t)=>{document.getElementById('c').style.opacity=easeOut(clamp((t-0.2)/0.3,0,1));};"),
-        "U01_TITLE": overlay_html(w, "01 // THE 18-DAY WAR", ".c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;perspective:1200px;background:radial-gradient(circle,rgba(35,8,12,0.5),rgba(4,6,10,0.85));}", '<div class="c"><div class="mono" style="font-size:15px;letter-spacing:4px;color:#fca5a5;">18 DAYS. 13,000,000+ VIEWS. ONE WORD.</div><div id="t" style="font-size:94px;font-weight:900;color:#ff3b30;">ಕ್ರಿಂಜ್!</div><div class="mono" style="font-size:26px;font-weight:800;letter-spacing:5px;color:#fbbf24;">THE 18-DAY WAR</div></div>', "window.setTime=(t)=>{const p=easeBack(clamp(t/0.45,0,1));document.getElementById('t').style.transform=`scale(${0.75+0.25*p})`;};"),
-        "U02_CRINGE_27L": overlay_html(w, "02 // DOSSIER #01 (27 LAKH)", ".w{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(6,8,14,0.68);}.card{width:920px;background:#f8fafc;color:#0f172a;border-radius:18px;padding:38px 44px;border-top:8px solid #ef4444;}", '<div class="w"><div class="card"><div class="mono" style="font-size:13px;color:#475569;">YOUTUBE EVIDENCE DOSSIER // #01 • DHOOTHA SAMEER MD</div><div style="font-size:38px;font-weight:900;margin-top:12px;">"STOP THIS NONSENSE | Cringe"</div><div style="display:flex;gap:36px;margin-top:20px;align-items:center;"><div id="n" class="mono" style="font-size:70px;font-weight:900;color:#dc2626;">0 LAKH</div><div style="font-size:24px;font-weight:700;line-height:1.6;">ಕನ್ನಡ YouTube ವ್ಲಾಗ್ಸ್ ವಿರುದ್ಧ 27 ಲಕ್ಷಕ್ಕೂ ಹೆಚ್ಚು ಜನ ನೋಡಿದ ವಿಡಿಯೋ.</div></div></div></div>', "window.setTime=(t)=>{document.getElementById('n').innerText=`${Math.round(easeOut(clamp((t-0.5)/2.4,0,1))*27)} LAKH`;};"),
-        "U03_BOGUS_42L": overlay_html(w, "03 // DOSSIER #02 (42 LAKH)", ".w{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(6,8,14,0.7);}.card{width:920px;background:#fefce8;color:#0f172a;border-radius:18px;padding:38px 44px;border-top:8px solid #f59e0b;}", '<div class="w"><div class="card"><div class="mono" style="font-size:13px;color:#78350f;">YOUTUBE EVIDENCE DOSSIER // #02</div><div style="font-size:38px;font-weight:900;margin-top:12px;">"ಬೋಗಸ್ Vloggers Exposed"</div><div style="display:flex;gap:36px;margin-top:20px;align-items:center;"><div id="n" class="mono" style="font-size:70px;font-weight:900;color:#b91c1c;">0 LAKH</div><div style="font-size:22px;font-weight:800;color:#b91c1c;">27L + 42L = 69 LAKH VIEWS</div></div></div></div>', "window.setTime=(t)=>{document.getElementById('n').innerText=`${Math.round(easeOut(clamp((t-0.3)/1.8,0,1))*42)} LAKH`;};"),
-        "U04_PARADOX": overlay_html(w, "04 // THE 114 CRORE PARADOX", ".l{position:absolute;left:36px;top:92px;width:310px;background:rgba(12,16,28,0.93);border-left:5px solid #fbbf24;border-radius:14px;padding:18px;}.r{position:absolute;right:36px;top:92px;width:310px;background:rgba(12,16,28,0.93);border-right:5px solid #ef4444;border-radius:14px;padding:18px;text-align:right;}.b{position:absolute;left:40px;right:40px;bottom:24px;text-align:center;font-size:28px;font-weight:900;color:#fbbf24;background:rgba(6,9,16,0.82);padding:8px;border-radius:10px;}", '<div class="l"><div class="mono" style="font-size:11px;color:#fde68a;">EXPOSÉ WAVE</div><div style="font-size:36px;font-weight:900;">69 LAKH</div></div><div class="r"><div class="mono" style="font-size:11px;color:#fca5a5;">VLOGGER REALITY</div><div style="font-size:36px;font-weight:900;color:#ff6b57;">114 CRORE</div></div><div class="b">ವಿರೋಧಾಭಾಸ // THE 114 CRORE PARADOX</div>', "window.setTime=()=>{};"),
-        "U05_BAR_AUDIT": overlay_html(w, "05 // LIVE CHANNEL AUDIT", ".w{position:absolute;inset:82px 56px 50px 56px;background:rgba(6,9,16,0.74);border-radius:18px;padding:28px;display:flex;flex-direction:column;gap:18px;}.tr{height:16px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden;margin-top:8px;}.fl{height:100%;}", '<div class="w"><h1>"ಕ್ರಿಂಜ್" ಅಂತ ಬೈದ ಚಾನೆಲ್‌ಗಳ ಅಸಲಿ ನಂಬರ್ಸ್:</h1><div><div style="display:flex;justify-content:space-between;font-size:24px;font-weight:800;"><span>SAM SAMEER</span><span id="v0" class="mono" style="color:#ff5252;">114 CRORE</span></div><div class="tr"><div class="fl" id="b0" style="background:#ef4444;"></div></div></div><div><div style="display:flex;justify-content:space-between;font-size:24px;font-weight:800;"><span>NIKHIL NISHA</span><span id="v1" class="mono" style="color:#fbbf24;">11.9 LAKH</span></div><div class="tr"><div class="fl" id="b1" style="background:#fbbf24;"></div></div></div><div><div style="display:flex;justify-content:space-between;font-size:24px;font-weight:800;"><span>MADHU GOWDA</span><span id="v2" class="mono" style="color:#38bdf8;">10.4 LAKH</span></div><div class="tr"><div class="fl" id="b2" style="background:#38bdf8;"></div></div></div></div>', "window.setTime=(t)=>{const p0=easeOut(clamp((t-0.3)/2,0,1)),p1=easeOut(clamp((t-2.5)/1.8,0,1)),p2=easeOut(clamp((t-4.3)/1.8,0,1));document.getElementById('b0').style.width=`${p0*95}%`;document.getElementById('v0').innerText=`${Math.round(p0*114)} CRORE VIEWS`;document.getElementById('b1').style.width=`${p1*68}%`;document.getElementById('v1').innerText=`${(p1*11.9).toFixed(1)} LAKH SUBS`;document.getElementById('b2').style.width=`${p2*59}%`;document.getElementById('v2').innerText=`${(p2*10.4).toFixed(1)} LAKH SUBS`;};"),
-        "U06_SHRAVAN_49X": overlay_html(w, "06 // 49x ALGORITHM OUTLIER", ".bx{position:absolute;left:70px;right:70px;top:110px;bottom:70px;background:rgba(12,17,30,0.92);border:1.5px solid #ef4444;border-radius:20px;padding:34px 44px;display:flex;flex-direction:column;justify-content:space-between;}", '<div class="bx"><h2 style="font-size:32px;font-weight:900;">SHRAVAN BRO // 2.96L Subs &rarr; <span id="cr" style="color:#fbbf24;">1.44 CRORE</span> (49x Velocity)</h2><svg viewBox="0 0 1000 130" style="width:100%;height:140px;"><path id="p" d="M10,115 C300,110 600,90 990,15" fill="none" stroke="#34d399" stroke-width="6" stroke-dasharray="1100"/></svg></div>', "window.setTime=(t)=>{const p=easeOut(clamp((t-0.4)/2.2,0,1));document.getElementById('cr').innerText=`${(p*1.44).toFixed(2)} CRORE`;document.getElementById('p').style.strokeDashoffset=1100*(1-p);};"),
-        "U07_TWO_CAMPS": overlay_html(w, "07 // THE TWO CAMPS", ".g{position:absolute;inset:92px 56px 56px 56px;display:grid;grid-template-columns:1fr 1fr;gap:28px;background:rgba(6,9,16,0.65);}.c{background:rgba(15,23,42,0.93);border:1.5px solid #38bdf8;border-radius:18px;padding:28px;}", '<div class="g"><div class="c"><h2>ಮೌಲ್ಯ &amp; ವಿಶ್ಲೇಷಣೆ</h2><p style="margin-top:16px;font-size:22px;">Dr. Bro (3.14M) • Dhootha (1.33M)</p></div><div class="c" style="border-color:#f43f5e;"><h2>ಡೈಲಿ ಎಂಟರ್‌ಟೈನ್‌ಮೆಂಟ್</h2><p style="margin-top:16px;font-size:22px;">Sam • Shravan • Madhu • Nikhil Nisha • Nikhil Ravindra • Varun</p></div></div>', "window.setTime=()=>{};"),
-        "U08_EIGHT_CREATORS": overlay_html(w, "08 // 8 CREATORS ONE MATRIX", ".g{position:absolute;inset:88px 56px 48px 56px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;background:rgba(6,9,16,0.68);}.c{background:rgba(15,23,42,0.92);border:1.5px solid rgba(255,255,255,0.16);border-radius:14px;padding:18px;font-size:22px;font-weight:800;display:flex;align-items:center;justify-content:center;text-align:center;}", '<div class="g"><div class="c">Dr. Bro (3.14M)</div><div class="c">Dhootha (1.33M)</div><div class="c">Sam Sameer (114Cr)</div><div class="c">Shravan (14.4M/30d)</div><div class="c" style="border-color:#ef4444;background:rgba(127,29,29,0.92);font-size:28px;">8 CREATORS<br/>1 ALGORITHM</div><div class="c">Madhu Gowda (1.04M)</div><div class="c">Nikhil Nisha (1.19M)</div><div class="c">Nikhil Ravindra</div><div class="c">Varun Aradhya</div></div>', "window.setTime=()=>{};"),
-        "U09_TIMELINE_18DAY": overlay_html(w, "09 // NOV 26 - DEC 13 WAVE", ".w{position:absolute;inset:92px 60px 60px 60px;background:rgba(10,14,24,0.88);border-radius:20px;padding:42px;display:flex;flex-direction:column;justify-content:space-between;}.fl{height:6px;background:linear-gradient(90deg,#fbbf24,#ef4444);width:0%;}", '<div class="w"><div id="t" class="mono" style="font-size:74px;font-weight:900;text-align:center;">0.00 CRORE+ VIEWS</div><div style="font-size:24px;text-align:center;color:#fde68a;">Nov 26 – Dec 13, 2026 • ಕೇವಲ 18 ದಿನಗಳಲ್ಲಿ 6 ವಿಡಿಯೋಗಳು</div><div style="background:rgba(255,255,255,0.12);border-radius:999px;overflow:hidden;"><div class="fl" id="f"></div></div></div>', "window.setTime=(t)=>{const p=easeOut(clamp((t-0.4)/7.0,0,1));document.getElementById('t').innerText=`${(p*1.30).toFixed(2)} CRORE+ VIEWS`;document.getElementById('f').style.width=`${p*100}%`;};"),
-        "U10_THREE_QUESTIONS": overlay_html(w, "10 // 3 UNASKED QUESTIONS", ".rc{position:absolute;right:36px;top:92px;width:350px;background:rgba(12,16,28,0.93);border-right:6px solid #ef4444;border-radius:16px;padding:24px;text-align:right;}", '<div class="rc"><div class="mono" style="font-size:84px;font-weight:900;color:#ef4444;line-height:0.9;">?</div><div style="font-size:28px;font-weight:900;margin-top:10px;">ಯಾರೂ ಕೇಳದ <span style="color:#fbbf24;">3 ನಿಜವಾದ</span> ಪ್ರಶ್ನೆಗಳು</div></div>', "window.setTime=()=>{};"),
-        "U11_Q1_MIRROR": overlay_html(w, "11 // Q1 ALGORITHM MIRROR", ".c{position:absolute;left:130px;right:130px;top:170px;background:rgba(12,17,30,0.94);border:1.5px solid #38bdf8;border-radius:20px;padding:38px 46px;}", '<div class="c"><div class="mono" style="font-size:13px;color:#7dd3fc;">QUESTION 01</div><h1 style="font-size:38px;font-weight:900;margin-top:12px;">ನಿಜವಾಗಿಯೂ \'ಕ್ರಿಂಜ್\' ಅಂದರೆ ಏನು?</h1><p style="font-size:24px;color:#cbd5e1;margin-top:16px;">ವ್ಲಾಗರ್ಸ್ ಮಾಡುತ್ತಿರುವ ತಪ್ಪಾ, ಅಥವಾ ನಮ್ಮ ಕ್ಲಿಕ್‌ಗಳಿಂದ ನಡೆಯುತ್ತಿರುವ ಆಲ್ಗೋರಿದಂ ಬ್ಯುಸಿನೆಸ್ಸಾ?</p></div>', "window.setTime=()=>{};"),
-        "U12_Q2_VALUE": overlay_html(w, "12 // Q2 VALUE VS ENTERTAINMENT", ".g{position:absolute;inset:100px 64px 64px 64px;display:grid;grid-template-columns:1fr 1fr;gap:24px;}.c{background:rgba(15,23,42,0.94);border-radius:18px;padding:28px;border:1.5px solid #10b981;}", '<div class="g"><div class="c"><h3 style="font-size:26px;color:#34d399;">INFORMATIVE VIDEOS</h3><p style="margin-top:14px;font-size:21px;">ಜ್ಞಾನ, ಜಾಗೃತಿ &amp; ದೀರ್ಘ ಕಾಲದ ಮೌಲ್ಯ</p></div><div class="c" style="border-color:#f43f5e;"><h3 style="font-size:26px;color:#fda4af;">DAILY VLOGS</h3><p style="margin-top:14px;font-size:21px;">ಮನರಂಜನೆ vs ಫೇಕ್ ಲಕ್ಸುರಿ ಒತ್ತಡ</p></div></div>', "window.setTime=()=>{};"),
-        "U13_Q3_BOOK_MATH": overlay_html(w, "13 // Q3 HIDDEN MONEY LEDGER", ".w{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(6,8,15,0.75);}.bk{width:920px;height:460px;display:grid;grid-template-columns:1fr 1fr;border-radius:16px;overflow:hidden;}.pg{background:#fefce8;color:#0f172a;padding:36px;display:flex;flex-direction:column;justify-content:center;}", '<div class="w"><div class="bk"><div class="pg" style="border-right:4px solid #cbd5e1;"><h2 style="font-size:32px;font-weight:900;">"ವೀವ್ಸ್ ಗೋಸ್ಕರ ತಾನೇ...?"<br/>ಮುಚ್ಚಿಟ್ಟ ದುಡ್ಡಿನ ಸತ್ಯ</h2></div><div class="pg"><div class="mono" style="font-size:12px;color:#dc2626;">15 LAKH VIEWS =</div><div class="mono" style="font-size:66px;font-weight:900;color:#dc2626;">$615</div><div style="font-size:18px;">(~₹51,000 AdSense) vs ₹6L–₹10L Sponsor</div></div></div></div>', "window.setTime=()=>{};"),
-        "U14_ZERO_BIAS": overlay_html(w, "14 // JOURNALISTIC STANDARD", ".rc{position:absolute;right:36px;top:92px;width:360px;background:rgba(12,17,30,0.94);border-right:5px solid #38bdf8;border-radius:16px;padding:22px;}", '<div class="rc"><div style="font-size:24px;font-weight:900;color:#fbbf24;">ZERO BIAS • ONLY FACTS</div><div class="mono" style="margin-top:12px;font-size:15px;">✓ 45 VIDEOS DATA<br/>✓ OFFICIAL TRANSCRIPTS<br/>✓ ADSENSE &amp; RPM MATH<br/>✓ BOTH SIDES REPRESENTED</div></div>', "window.setTime=()=>{};"),
-        "U15_KARNATAKA_MAP": overlay_html(w, "15 // KARNATAKA ECOSYSTEM MAP", ".b{position:absolute;left:110px;right:110px;top:140px;bottom:60px;background:rgba(10,16,30,0.92);border:1.5px solid #38bdf8;border-radius:20px;transform:perspective(1100px) rotateX(15deg);padding:24px;}", '<div class="b"><svg viewBox="0 0 1040 440" style="width:100%;height:100%;"><polygon points="180,160 520,100 840,140 880,260 540,360 210,300" fill="rgba(16,185,129,0.1)" stroke="#38bdf8" stroke-width="2"/><circle cx="520" cy="240" r="18" fill="#fbbf24"/><text x="520" y="284" fill="#fde68a" text-anchor="middle" font-size="18" font-weight="800">BENGALURU ECOSYSTEM HUB</text><line id="l0" x1="520" y1="240" x2="230" y2="170" stroke="#38bdf8" stroke-width="3" stroke-dasharray="10 6"/><line id="l1" x1="520" y1="240" x2="810" y2="170" stroke="#f43f5e" stroke-width="3" stroke-dasharray="10 6"/></svg></div>', "window.setTime=(t)=>{document.getElementById('l0').style.strokeDashoffset=-t*65;document.getElementById('l1').style.strokeDashoffset=-t*65;};"),
-        "U16_VERDICT": overlay_html(w, "16 // YOUR FINAL VERDICT", ".lt{position:absolute;left:46px;right:46px;bottom:24px;background:rgba(8,12,20,0.92);border-top:4px solid #fbbf24;border-radius:14px;padding:14px 28px;display:flex;justify-content:space-between;align-items:center;}", '<div class="lt"><div style="font-size:28px;font-weight:900;">ರಿಮೋಟ್ ಇರೋದು ನಿಮ್ಮ ಕೈಯಲ್ಲಿ!</div><div class="mono" style="font-size:18px;font-weight:800;color:#34d399;">ದೇವನ್ (NAME IS DEVAN)</div></div>', "window.setTime=()=>{};"),
-    }
-
-
-def render_overlay_asset(page, name: str, html: str, dur: float, out_w: int, out_h: int, animated: bool) -> tuple[Path, bool]:
-    """Static overlays take 1 PNG screenshot (~0.2s); animated overlays capture 720p@24fps (~10x faster than 2K60)."""
-    if not animated:
-        png_path = WORK_DIR / f"ov_{name}.png"
-        page.set_viewport_size({"width": out_w, "height": out_h})
-        page.set_content(html, wait_until="load")
-        page.evaluate("window.setTime && window.setTime(1.0)")
-        page.screenshot(path=str(png_path), omit_background=True)
-        return png_path, True
-
-    ow, oh, ofps = min(1280, out_w), min(720, out_h), 24
-    # Re-render HTML scaled cleanly to 720p viewport
-    html_720 = html.replace(f"transform:scale({out_w/1280.0:.6f})", f"transform:scale({ow/1280.0:.6f})")
-    out_mov = WORK_DIR / f"ov_{name}.mov"
-    fdir = WORK_DIR / f"_f_{name}"
-    if fdir.exists():
-        shutil.rmtree(fdir)
-    fdir.mkdir(parents=True)
-    page.set_viewport_size({"width": ow, "height": oh})
-    page.set_content(html_720, wait_until="load")
-    n = max(2, int(round(dur * ofps)))
-    for i in range(n):
-        page.evaluate(f"window.setTime && window.setTime({i / ofps:.4f})")
-        page.screenshot(path=str(fdir / f"f_{i:05d}.png"), omit_background=True)
-    run_cmd(["ffmpeg", "-y", "-framerate", str(ofps), "-i", str(fdir / "f_%05d.png"), "-c:v", "png", "-pix_fmt", "rgba", str(out_mov)])
-    shutil.rmtree(fdir, ignore_errors=True)
-    return out_mov, False
-
-
-def overlay_compositing(base_mp4: Path, ov_path: Path, is_png: bool, out_mp4: Path, w: int, h: int) -> Path:
-    in_flags = ["-loop", "1", "-i", str(ov_path)] if is_png else ["-i", str(ov_path)]
-    fc = f"[0:v]scale={w}:{h},format=yuv420p[b];[1:v]scale={w}:{h}:flags=lanczos,format=rgba[o];[b][o]overlay=0:0:shortest=1,format=yuv420p[v]"
-    run_cmd(["ffmpeg", "-y", "-i", str(base_mp4), *in_flags, "-filter_complex", fc, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(out_mp4)])
+def prep_broll_beat(shot_name: str, dur: float, out_mp4: Path, out_w: int, out_h: int, out_fps: int, lut: str, rgb_punch: bool = False) -> Path:
+    src = SHOTS_DIR / f"{shot_name}.mp4"
+    lut_f = f"lut3d=file='assets/luts/{lut}'," if (LUTS_DIR / lut).exists() else ""
+    rgb_f = "rgbashift=rh=-5:bh=5:enable='lt(t,0.45)'," if rgb_punch else ""
+    vf = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps={out_fps},{lut_f}{rgb_f}vignette=PI/5.0,format=yuv420p"
+    run_cmd(["ffmpeg", "-y", "-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", str(src), "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(out_mp4)])
     return out_mp4
 
 
 def xfade_join(parts: list[Path], xfade_dur: float, out_mp4: Path, fps: int, preset: str = "veryfast") -> Path:
     durs = [probe_dur(p) for p in parts]
-    ins: list[str] = []
-    for p in parts:
-        ins += ["-i", str(p)]
-    fc: list[str] = []
-    cum, prev = durs[0], "[0:v]"
+    ins = [x for p in parts for x in ("-i", str(p))]
+    fc, cum, prev = [], durs[0], "[0:v]"
     pool = ["smoothleft", "wipeleft", "radial", "slideleft"]
     for i in range(1, len(parts)):
         off = max(0.05, cum - xfade_dur)
@@ -404,165 +252,237 @@ def xfade_join(parts: list[Path], xfade_dur: float, out_mp4: Path, fps: int, pre
     return out_mp4
 
 
+def render_overlay_worker(args_tuple: tuple[str, str, float, int, int]) -> tuple[str, str]:
+    sid, html, dur, out_w, out_h = args_tuple
+    ow, oh, ofps = 1280, 720, 24
+    out_mov = WORK_DIR / f"ov_{sid}.mov"
+    fdir = WORK_DIR / f"_f_{sid}"
+    if fdir.exists():
+        shutil.rmtree(fdir)
+    fdir.mkdir(parents=True)
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        pg = br.new_page(viewport={"width": ow, "height": oh}, device_scale_factor=1)
+        pg.set_content(html, wait_until="load")
+        n = max(2, int(round(dur * ofps)))
+        for i in range(n):
+            pg.evaluate(f"window.setTime && window.setTime({i / ofps:.4f})")
+            pg.screenshot(path=str(fdir / f"f_{i:05d}.png"), omit_background=True)
+        br.close()
+    run_cmd(["ffmpeg", "-y", "-framerate", str(ofps), "-i", str(fdir / "f_%05d.png"), "-c:v", "png", "-pix_fmt", "rgba", str(out_mov)])
+    shutil.rmtree(fdir, ignore_errors=True)
+    log(f"  [Overlay Done] {sid} ({n}f @ {ofps}fps)")
+    return sid, str(out_mov)
+
+
+def build_scene_worker(task: tuple[int, str, bool, list, float, str, int, int, int]) -> dict:
+    idx, sid, is_proof, beats, tot_dur, ov_mov, out_w, out_h, out_fps = task
+    sc_out = WORK_DIR / f"S{idx:02d}_{sid}.mp4"
+    if is_proof:
+        _k, target, _d, lbl = beats[0]
+        render_halftone_spotlight(target, None, sc_out, lbl, "box", out_w, out_h, out_fps, keep_audio=True)
+        log(f"  [Proof Done {idx+1}] {sid}")
+        return {"idx": idx, "id": sid, "video": str(sc_out), "proof": True, "dur": probe_dur(sc_out)}
+
+    xf = 0.14
+    fixed = sum(b[2] for b in beats if b[2] is not None)
+    rem = max(1.3, tot_dur - fixed + (len(beats) - 1) * xf)
+    parts = []
+    for bi, (kind, target, bd, opt) in enumerate(beats):
+        d = rem if bd is None else float(bd)
+        sp = WORK_DIR / f"_b_{sid}_{bi}.mp4"
+        if kind == "broll":
+            prep_broll_beat(target, d, sp, out_w, out_h, out_fps, opt, rgb_punch=False)
+        elif kind == "broll_rgb":
+            prep_broll_beat(target, d, sp, out_w, out_h, out_fps, opt, rgb_punch=True)
+        elif kind == "hf_flash":
+            render_halftone_spotlight(target, d, sp, opt, "fullscreen_spotlight", out_w, out_h, out_fps, keep_audio=False)
+        elif kind == "devan":
+            render_intact_devan_3d(target, d, sp, out_w, out_h, out_fps, opt)
+        parts.append(sp)
+
+    base_v = parts[0] if len(parts) == 1 else xfade_join(parts, xf, WORK_DIR / f"_base_{sid}.mp4", out_fps)
+    fc = f"[0:v]scale={out_w}:{out_h},format=yuv420p[b];[1:v]scale={out_w}:{out_h}:flags=lanczos,fps={out_fps},format=rgba[o];[b][o]overlay=0:0:shortest=1,format=yuv420p[v]"
+    if sid == "L17":
+        ov_tmp = WORK_DIR / f"_ov_{sid}.mp4"
+        run_cmd(["ffmpeg", "-y", "-i", str(base_v), "-i", ov_mov, "-filter_complex", fc, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(ov_tmp)])
+        fd = probe_dur(ov_tmp)
+        run_cmd(["ffmpeg", "-y", "-i", str(ov_tmp), "-vf", f"fade=t=out:st={max(1.0, fd-2.2):.2f}:d=2.2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(sc_out)])
+        ov_tmp.unlink(missing_ok=True)
+    else:
+        run_cmd(["ffmpeg", "-y", "-i", str(base_v), "-i", ov_mov, "-filter_complex", fc, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(sc_out)])
+
+    for p in parts: p.unlink(missing_ok=True)
+    if base_v != parts[0]: base_v.unlink(missing_ok=True)
+    Path(ov_mov).unlink(missing_ok=True)
+    log(f"  [Scene Done {idx+1}] {sid}")
+    return {"idx": idx, "id": sid, "video": str(sc_out), "proof": False, "dur": probe_dur(sc_out)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--width", type=int, default=2560)
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
+    parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 2))
     args = parser.parse_args()
 
+    # Enforce strict zero-shot-reuse + all assets & cascades valid
     assert len(list(INTACT_DIR.glob("*.png"))) == 9, "Locked 9 DEVAN intact studio PNGs missing!"
     c1 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     c2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
-    assert not c1.empty() and not c2.empty(), "OpenCV face cascades missing!"
+    assert not c1.empty() and not c2.empty(), "Haar cascades missing!"
 
-    ov_htmls = build_overlay_map(args.width)
+    used_shots: set[str] = set()
+    durs: dict[str, float] = {}
+    for sid, is_proof, beats in SCENES:
+        if not is_proof:
+            vo_f = VO_DIR / f"{sid}.flac"
+            assert vo_f.exists(), f"Missing Charon VO FLAC: {vo_f}"
+            durs[sid] = probe_dur(vo_f) + (2.4 if sid == "L17" else 0.65)
+        for kind, target, _bd, _opt in beats:
+            if kind in ("broll", "broll_rgb", "hf_flash", "hf_box"):
+                sp = SHOTS_DIR / f"{target}.mp4"
+                assert sp.exists(), f"Missing shot: {sp}"
+                assert target not in used_shots, f"DUPLICATE SHOT VIOLATION: {target}"
+                used_shots.add(target)
+            elif kind == "devan":
+                assert (INTACT_DIR / f"{target}.png").exists(), f"Missing DEVAN frame: {target}"
+
+    ov_htmls = get_all_scene_overlays(durs, w=1280)
     if args.dry_run:
         with sync_playwright() as pw:
             br = pw.chromium.launch()
-            pg = br.new_page(viewport={"width": args.width, "height": args.height})
-            for h_str in ov_htmls.values():
+            pg = br.new_page(viewport={"width": 1280, "height": 720})
+            errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            for sid, h_str in ov_htmls.items():
+                errs.clear()
+                pg.goto("about:blank")
                 pg.set_content(h_str, wait_until="load")
                 pg.evaluate("window.setTime && window.setTime(1.0)")
+                assert not errs, f"JS error in {sid}: {errs}"
             br.close()
-        _, clips = prepare_media_and_audio(dry_run=True)
-        bundled_cnt = sum(1 for p in clips.values() if p.exists())
-        log(f"DRY_RUN_OK: 9_DEVAN_INTACT=True, BUNDLED_PROOFS={bundled_cnt}/5, OVERLAYS={len(ov_htmls)}, TARGET={args.width}x{args.height}@{args.fps}")
+        total_est = sum(durs.values()) + sum(probe_dur(SHOTS_DIR / f"{b[0][1]}.mp4") for _, ip, b in SCENES if ip) - 0.22 * (len(SCENES) - 1)
+        log(f"DRY_RUN_OK: UNIQUE_SHOTS={len(used_shots)}, DEVAN=9_INTACT, VO=23_FLAC, OVERLAYS={len(ov_htmls)}, EST_DUR={total_est:.2f}s, TARGET={args.width}x{args.height}@{args.fps}")
         return
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     w, h, fps = args.width, args.height, args.fps
-    ref_wav, clips = prepare_media_and_audio(dry_run=False)
 
-    timeline: list[dict] = []
-    with sync_playwright() as pw:
-        br = pw.chromium.launch()
-        pg = br.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+    # Step 1: Parallel Animated VFX + Word-by-Word Kinetic Overlays
+    log(f"Stage 1/3: Rendering {len(ov_htmls)} animated VFX overlays across {args.workers} workers...")
+    ov_tasks = [(sid, html, durs[sid], w, h) for sid, html in ov_htmls.items()]
+    ov_paths: dict[str, str] = {}
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
+        for sid, p_str in ex.map(render_overlay_worker, ov_tasks):
+            ov_paths[sid] = p_str
 
-        co_specs = [
-            ("CO_01", [("proc", "blue_scan", 1.80, ""), ("hf", "madhu_nikhil", 1.80, "FLASH 01 // MADHU-NIKHIL"), ("devan", "07_curiosity_thinking", None, "")]),
-            ("CO_02", [("hf", "madhu_nikhil", 1.70, "FLASH 02 // CRYING PRANK"), ("hf", "smr_controversy", 1.70, "FLASH 03 // SMR LIVE WAR"), ("hf", "sam_sameer_real", 1.45, "FLASH 04 // SAM SAMEER REPLY"), ("devan", "05_frustration_facepalm", None, "")]),
-            ("CO_03", [("hf", "dhootha_bogus", 2.00, "FLASH 05 // @DHOOTHA 4.5M"), ("proc", "crimson_pulse", 2.40, ""), ("devan", "08_concern_nervous", None, "")]),
-        ]
-        for idx_c, (cid, beats) in enumerate(co_specs, 1):
-            log(f"[ColdOpen {idx_c}/3] Rendering {cid} ({w}x{h}@{fps}fps)...")
-            vo_wav = VO_DIR / f"{cid.replace('CO_0', 'H0')}.wav"
-            tot = probe_dur(vo_wav) + 0.40
-            fixed = sum(b[2] for b in beats if b[2] is not None)
-            rem = max(1.4, tot - fixed + (len(beats) - 1) * 0.16)
-            sub_parts = []
-            for bi, (bt, bsrc, bdur, blbl) in enumerate(beats):
-                bd = rem if bdur is None else float(bdur)
-                sp = WORK_DIR / f"_{cid}_{bi}.mp4"
-                if bt == "proc":
-                    ensure_procedural_backdrop(bsrc, bd, sp, w, h, fps)
-                elif bt == "hf":
-                    off_s = 2.5 if bsrc == "sam_sameer_real" else 0.5
-                    render_halftone_spotlight(clips[bsrc], off_s, off_s + bd, sp, blbl, "fullscreen_spotlight", w, h, fps, keep_audio=False)
-                else:
-                    render_intact_devan_3d(bsrc, bd, sp, w, h, fps)
-                sub_parts.append(sp)
-            base_c = xfade_join(sub_parts, 0.16, WORK_DIR / f"_{cid}_b.mp4", fps)
-            ov, is_png = render_overlay_asset(pg, cid, ov_htmls[cid], probe_dur(base_c), w, h, True)
-            sc_out = overlay_compositing(base_c, ov, is_png, WORK_DIR / f"{cid}.mp4", w, h)
-            for p in sub_parts + [base_c, ov]:
-                p.unlink(missing_ok=True)
-            timeline.append({"id": cid, "video": sc_out, "wav": vo_wav, "proof": False, "dur": probe_dur(sc_out)})
+    # Step 2: Parallel Scene Builds (65+ fast beats + LUTs + Halftone Face Tracking + 3D DEVAN)
+    log(f"Stage 2/3: Compositing {len(SCENES)} fast-cut scenes across {args.workers} workers...")
+    sc_tasks = [
+        (i, sid, ip, beats, durs.get(sid, 0.0), ov_paths.get(sid, ""), w, h, fps)
+        for i, (sid, ip, beats) in enumerate(SCENES)
+    ]
+    timeline = [None] * len(SCENES)
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
+        for res in ex.map(build_scene_worker, sc_tasks):
+            timeline[res["idx"]] = res
 
-        for idx_s, (sid, rs, re_t, vb, _chap, anim) in enumerate(REF_SCENES, 1):
-            log(f"[Scene {idx_s}/{len(REF_SCENES)}] Rendering {sid} (anim={anim})...")
-            sc_out = WORK_DIR / f"{sid}.mp4"
-            if vb.startswith("halftone_box:"):
-                cname = vb.split(":", 1)[1]
-                render_halftone_spotlight(clips[cname], rs, re_t, sc_out, _chap, "box", w, h, fps, keep_audio=True)
-                timeline.append({"id": sid, "video": sc_out, "wav": None, "proof": True, "dur": probe_dur(sc_out)})
-                continue
-
-            dur = (re_t - rs) + (1.6 if sid == "U16_VERDICT" else 0.0)
-            aud_wav = WORK_DIR / f"_{sid}_a.wav"
-            run_cmd(["ffmpeg", "-y", "-ss", f"{rs:.3f}", "-t", f"{re_t - rs:.3f}", "-i", str(ref_wav), "-ar", "48000", "-ac", "2", str(aud_wav)])
-
-            b_tmp = WORK_DIR / f"_{sid}_b.mp4"
-            if vb.startswith("proc:"):
-                ensure_procedural_backdrop(vb.split(":", 1)[1], dur, b_tmp, w, h, fps)
-            elif vb.startswith("clip:"):
-                cname, ss_s = vb.split(":", 1)[1].split("@")
-                run_cmd(["ffmpeg", "-y", "-stream_loop", "-1", "-ss", ss_s, "-t", f"{dur:.3f}", "-i", str(clips[cname]), "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},vignette=PI/5,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(b_tmp)])
-            elif vb.startswith("devan:"):
-                ems = vb.split(":", 1)[1].split("->")
-                if len(ems) == 1:
-                    render_intact_devan_3d(ems[0], dur, b_tmp, w, h, fps)
-                else:
-                    hd = dur * 0.5 + 0.08
-                    pa = render_intact_devan_3d(ems[0], hd, WORK_DIR / f"_{sid}_da.mp4", w, h, fps, (1.02, 1.07), (-8, 6))
-                    pb = render_intact_devan_3d(ems[1], hd, WORK_DIR / f"_{sid}_db.mp4", w, h, fps, (1.02, 1.09), (6, -8))
-                    xfade_join([pa, pb], 0.16, b_tmp, fps)
-                    pa.unlink(missing_ok=True)
-                    pb.unlink(missing_ok=True)
-
-            ov, is_png = render_overlay_asset(pg, sid, ov_htmls[sid], dur, w, h, anim)
-            if sid == "U16_VERDICT":
-                ov_tmp = overlay_compositing(b_tmp, ov, is_png, WORK_DIR / f"_{sid}_ft.mp4", w, h)
-                run_cmd(["ffmpeg", "-y", "-i", str(ov_tmp), "-vf", f"fade=t=out:st={max(1.0, dur-1.6):.2f}:d=1.6,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-threads", "0", "-an", str(sc_out)])
-                ov_tmp.unlink(missing_ok=True)
-            else:
-                overlay_compositing(b_tmp, ov, is_png, sc_out, w, h)
-            b_tmp.unlink(missing_ok=True)
-            ov.unlink(missing_ok=True)
-            timeline.append({"id": sid, "video": sc_out, "wav": aud_wav, "proof": False, "dur": probe_dur(sc_out)})
-
-        br.close()
-
-    log("Assembling final 2K 60FPS video timeline and -14 LUFS master mix...")
+    # Step 3: Chunked xfade Join + Real Peak-Aligned Studio SFX + Sidechain-Ducked BGM -> -14 LUFS 2K60
+    log("Stage 3/3: Assembling final 2K 60FPS master video, SFX, BGM, and OTIO...")
     xf = 0.22
-    c0, c1, c2 = WORK_DIR / "_c0.mp4", WORK_DIR / "_c1.mp4", WORK_DIR / "_c2.mp4"
-    xfade_join([x["video"] for x in timeline[:7]], xf, c0, fps)
-    xfade_join([x["video"] for x in timeline[7:14]], xf, c1, fps)
-    xfade_join([x["video"] for x in timeline[14:]], xf, c2, fps)
-    master_v = WORK_DIR / "_mv.mp4"
-    xfade_join([c0, c1, c2], xf, master_v, fps, preset="fast")
+    chunks = [timeline[:7], timeline[7:14], timeline[14:20], timeline[20:]]
+    c_paths = []
+    for ci, ch in enumerate(chunks):
+        cp = WORK_DIR / f"_chunk{ci}.mp4"
+        xfade_join([Path(x["video"]) for x in ch], xf, cp, fps)
+        c_paths.append(cp)
+    master_v = WORK_DIR / "_master_v.mp4"
+    xfade_join(c_paths, xf, master_v, fps, preset="fast")
     total_dur = probe_dur(master_v)
 
     t_starts, cur = [], 0.0
-    tl = otio.schema.Timeline(name="Kannada_Cringe_War_Upgraded_2K60")
+    tl = otio.schema.Timeline(name="DEVAN_Kannada_FactCheck_2K60")
     vt = otio.schema.Track(name="V1_Master", kind=otio.schema.TrackKind.Video)
     for it in timeline:
         t_starts.append(cur)
-        vt.append(otio.schema.Clip(name=it["id"], media_reference=otio.schema.ExternalReference(target_url=str(it["video"])), source_range=otio.opentime.TimeRange(otio.opentime.RationalTime(0, fps), otio.opentime.RationalTime(it["dur"] * fps, fps))))
+        vt.append(otio.schema.Clip(name=it["id"], media_reference=otio.schema.ExternalReference(target_url=it["video"]), source_range=otio.opentime.TimeRange(otio.opentime.RationalTime(0, fps), otio.opentime.RationalTime(it["dur"] * fps, fps))))
         cur += it["dur"] - xf
     tl.tracks.append(vt)
-    out_mp4 = OUT_DIR / f"Kannada_Cringe_War_Upgraded_{w}x{h}_{fps}fps.mp4"
+    out_mp4 = OUT_DIR / f"Devan_FactCheck_Documentary_{w}x{h}_{fps}fps.mp4"
     otio.adapters.write_to_file(tl, str(out_mp4.with_suffix(".otio")))
 
-    bgm_wav = WORK_DIR / "_bgm.wav"
-    cold_dur = max(2.0, t_starts[3] + 1.0)
-    run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", f"anoisesrc=color=pink:amplitude=0.05:sample_rate=48000:duration={cold_dur:.2f}", "-f", "lavfi", "-i", f"sine=frequency=58:sample_rate=48000:duration={cold_dur:.2f}", "-filter_complex", "[0:a]lowpass=f=240[n];[1:a]volume=0.35[s];[n][s]amix=inputs=2,afade=t=out:st=" + f"{cold_dur-1.2:.2f}:d=1.2", "-ac", "2", str(bgm_wav)])
+    sfx_peaks = json.loads((SFX_DIR / "sfx_peaks.json").read_text(encoding="utf-8"))
+    bgm_ogg = SFX_DIR / "bgm_bed.ogg"
+    audio_inputs = ["-stream_loop", "-1", "-i", str(bgm_ogg)]
+    in_idx, vo_tags, pr_tags, sfx_tags, fc = 1, [], [], [], []
+    by_id = {it["id"]: (t_starts[i], it["dur"]) for i, it in enumerate(timeline)}
 
-    ins = ["-i", str(bgm_wav)]
-    idx, vo_tags, pr_tags, fc = 1, [], [], []
     for i, it in enumerate(timeline):
-        dms = int(round(t_starts[i] * 1000))
-        if it["wav"] is not None:
-            ins += ["-i", str(it["wav"])]
-            fc.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={dms}|{dms}[v{idx}]")
-            vo_tags.append(f"[v{idx}]")
-            idx += 1
-        elif it["proof"]:
-            ins += ["-i", str(it["video"])]
-            fc.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={dms}|{dms}[p{idx}]")
-            pr_tags.append(f"[p{idx}]")
-            idx += 1
+        st = t_starts[i]
+        if not it["proof"]:
+            audio_inputs += ["-i", str(VO_DIR / f"{it['id']}.flac")]
+            dms = int(round((st + 0.10) * 1000))
+            fc.append(f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={dms}|{dms}[vo{in_idx}]")
+            vo_tags.append(f"[vo{in_idx}]")
+            in_idx += 1
+        else:
+            audio_inputs += ["-i", it["video"]]
+            dms = int(round(st * 1000))
+            fc.append(f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={dms}|{dms}[pr{in_idx}]")
+            pr_tags.append(f"[pr{in_idx}]")
+            in_idx += 1
 
-    fc.append(f"{''.join(vo_tags)}amix=inputs={len(vo_tags)}:duration=longest:normalize=0[vm]")
-    fc.append(f"{''.join(pr_tags)}amix=inputs={len(pr_tags)}:duration=longest:normalize=0[pm]")
-    fc.append("[vm][pm]amix=inputs=2:duration=longest:normalize=0,asplit=2[key][sp]")
-    fc.append("[0:a][key]sidechaincompress=threshold=0.015:ratio=6:attack=20:release=300[bg]")
-    fc.append("[sp][bg]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000,aformat=channel_layouts=stereo[aout]")
+    # Peak-aligned Studio SFX impacts synced to scene cuts & graphic pops
+    sfx_cues = [
+        ("social_ping_pop", by_id["H01"][0] + 0.15, 0.25),
+        ("roast_record_scratch", by_id["H02"][0] + 1.50, 0.28),
+        ("whoosh_transition", by_id["H03"][0] + 0.05, 0.30),
+        ("roast_stamp_slam", by_id["H04"][0] + 0.15, 0.32),
+        ("gavel_court_hit", by_id["H04"][0] + 4.25, 0.34),
+        ("riser_tension", max(0.0, by_id["H06_TITLE"][0] - 2.2), 0.38),
+        ("impact_boom", by_id["H06_TITLE"][0] + 1.50, 0.50),
+        ("roast_ui_pop", by_id["L02"][0] + 0.15, 0.24),
+        ("roast_ui_pop", by_id["L04"][0] + 0.35, 0.24),
+        ("roast_stamp_slam", by_id["L05"][0] + 0.20, 0.30),
+        ("roast_ding_correct", by_id["L07"][0] + 4.00, 0.34),
+        ("whoosh_transition", by_id["L08"][0] + 0.10, 0.28),
+        ("roast_record_scratch", by_id["L10"][0] + 0.15, 0.26),
+        ("gavel_court_hit", by_id["L11"][0] + 0.15, 0.40),
+        ("roast_stamp_slam", by_id["L12"][0] + 0.30, 0.32),
+        ("whoosh_transition", by_id["L13"][0] + 0.10, 0.26),
+        ("roast_ui_pop", by_id["L14"][0] + 0.30, 0.24),
+        ("roast_ding_correct", by_id["L16"][0] + 0.40, 0.30),
+        ("sub_drop", by_id["L17"][0] + 0.15, 0.36),
+    ]
+    for sfx_stem, target_s, vol in sfx_cues:
+        fp = SFX_DIR / f"{sfx_stem}.flac"
+        if not fp.exists() or target_s > total_dur - 0.2:
+            continue
+        pk = float(sfx_peaks.get(f"{sfx_stem}.wav", {}).get("peak_s", 0.0))
+        dms = max(0, int(round((target_s - pk) * 1000)))
+        audio_inputs += ["-i", str(fp)]
+        fc.append(f"[{in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={dms}|{dms},volume={vol:.2f}[sx{in_idx}]")
+        sfx_tags.append(f"[sx{in_idx}]")
+        in_idx += 1
 
-    master_a = WORK_DIR / "_ma.m4a"
-    run_cmd(["ffmpeg", "-y", *ins, "-filter_complex", ";".join(fc), "-map", "[aout]", "-t", f"{total_dur:.3f}", "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", str(master_a)])
+    mute_cond = "+".join(
+        f"between(t,{max(0.0, by_id[p][0]-0.08):.3f},{by_id[p][0]+by_id[p][1]+0.08:.3f})"
+        for p in ("PROOF_01", "PROOF_02", "PROOF_03")
+    )
+    fc.append(f"{''.join(vo_tags)}amix=inputs={len(vo_tags)}:duration=longest:normalize=0[vomix]")
+    fc.append(f"{''.join(pr_tags)}amix=inputs={len(pr_tags)}:duration=longest:normalize=0[prmix]")
+    fc.append(f"{''.join(sfx_tags)}amix=inputs={len(sfx_tags)}:duration=longest:normalize=0[sxmix]")
+    fc.append(f"[0:a]atrim=0:{total_dur:.3f},aresample=48000,aformat=channel_layouts=stereo,volume=0.14,volume=0:enable='{mute_cond}',afade=t=out:st={max(1.0, total_dur-2.5):.3f}:d=2.4[bgm]")
+    fc.append("[vomix][prmix]amix=inputs=2:duration=longest:normalize=0,asplit=2[key][sp]")
+    fc.append("[bgm][key]sidechaincompress=threshold=0.014:ratio=7:attack=18:release=300:level_sc=1[bgm_duck]")
+    fc.append("[sp][bgm_duck][sxmix]amix=inputs=3:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=7,aresample=48000,aformat=channel_layouts=stereo[aout]")
+
+    master_a = WORK_DIR / "_master_a.m4a"
+    run_cmd(["ffmpeg", "-y", *audio_inputs, "-filter_complex", ";".join(fc), "-map", "[aout]", "-t", f"{total_dur:.3f}", "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", str(master_a)])
     run_cmd(["ffmpeg", "-y", "-i", str(master_v), "-i", str(master_a), "-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart", str(out_mp4)])
     log(f"RENDER_COMPLETE: {out_mp4} ({total_dur:.2f}s @ {w}x{h} {fps}fps)")
 
