@@ -252,6 +252,10 @@ def xfade_join(parts: list[Path], xfade_dur: float, out_mp4: Path, fps: int, pre
     return out_mp4
 
 
+def xfade_worker(args_tuple: tuple[list[Path], float, Path, int]) -> Path:
+    return xfade_join(*args_tuple)
+
+
 def render_overlay_worker(args_tuple: tuple[str, str, float, int, int]) -> tuple[str, str]:
     sid, html, dur, out_w, out_h = args_tuple
     ow, oh, ofps = 1280, 720, 24
@@ -319,6 +323,26 @@ def build_scene_worker(task: tuple[int, str, bool, list, float, str, int, int, i
     return {"idx": idx, "id": sid, "video": str(sc_out), "proof": False, "dur": probe_dur(sc_out)}
 
 
+def assign_shards(durs: dict[str, float], shard_total: int) -> list[list[int]]:
+    """Deterministically distribute scenes across shards weighted by duration."""
+    if shard_total <= 1:
+        return [list(range(len(SCENES)))]
+    weights = []
+    for idx, (sid, ip, beats) in enumerate(SCENES):
+        w = (probe_dur(SHOTS_DIR / f"{beats[0][1]}.mp4") * 1.4) if ip else durs[sid]
+        weights.append((w, idx))
+    weights.sort(reverse=True)
+    buckets = [[] for _ in range(shard_total)]
+    loads = [0.0] * shard_total
+    for w, idx in weights:
+        si = min(range(shard_total), key=lambda k: (loads[k], len(buckets[k]), k))
+        buckets[si].append(idx)
+        loads[si] += w
+    for b in buckets:
+        b.sort()
+    return buckets
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
@@ -326,6 +350,9 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=1440)
     parser.add_argument("--fps", type=int, default=60)
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 2))
+    parser.add_argument("--shard-index", type=int, default=-1)
+    parser.add_argument("--shard-total", type=int, default=1)
+    parser.add_argument("--assemble-only", action="store_true")
     args = parser.parse_args()
 
     # Enforce strict zero-shot-reuse + all assets & cascades valid
@@ -365,41 +392,71 @@ def main() -> None:
                 assert not errs, f"JS error in {sid}: {errs}"
             br.close()
         total_est = sum(durs.values()) + sum(probe_dur(SHOTS_DIR / f"{b[0][1]}.mp4") for _, ip, b in SCENES if ip) - 0.22 * (len(SCENES) - 1)
-        log(f"DRY_RUN_OK: UNIQUE_SHOTS={len(used_shots)}, DEVAN=9_INTACT, VO=23_FLAC, OVERLAYS={len(ov_htmls)}, EST_DUR={total_est:.2f}s, TARGET={args.width}x{args.height}@{args.fps}")
+        b20 = assign_shards(durs, 20)
+        b7 = assign_shards(durs, 7)
+        assert sorted(i for b in b20 for i in b) == list(range(len(SCENES)))
+        assert sorted(i for b in b7 for i in b) == list(range(len(SCENES)))
+        log(f"DRY_RUN_OK: UNIQUE_SHOTS={len(used_shots)}, DEVAN=9_INTACT, VO=23_FLAC, OVERLAYS={len(ov_htmls)}, EST_DUR={total_est:.2f}s, TARGET={args.width}x{args.height}@{args.fps}, SHARDS_20={len(b20)}, SHARDS_7={len(b7)}")
         return
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     w, h, fps = args.width, args.height, args.fps
 
-    # Step 1: Parallel Animated VFX + Word-by-Word Kinetic Overlays
-    log(f"Stage 1/3: Rendering {len(ov_htmls)} animated VFX overlays across {args.workers} workers...")
-    ov_tasks = [(sid, html, durs[sid], w, h) for sid, html in ov_htmls.items()]
-    ov_paths: dict[str, str] = {}
-    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
-        for sid, p_str in ex.map(render_overlay_worker, ov_tasks):
-            ov_paths[sid] = p_str
+    if not args.assemble_only:
+        buckets = assign_shards(durs, args.shard_total)
+        if args.shard_index >= 0:
+            assert args.shard_index < len(buckets), f"Invalid shard_index {args.shard_index}"
+            my_indices = buckets[args.shard_index]
+            tag = f"Shard {args.shard_index + 1}/{args.shard_total}"
+        else:
+            my_indices = list(range(len(SCENES)))
+            tag = "All Scenes"
 
-    # Step 2: Parallel Scene Builds (65+ fast beats + LUTs + Halftone Face Tracking + 3D DEVAN)
-    log(f"Stage 2/3: Compositing {len(SCENES)} fast-cut scenes across {args.workers} workers...")
-    sc_tasks = [
-        (i, sid, ip, beats, durs.get(sid, 0.0), ov_paths.get(sid, ""), w, h, fps)
-        for i, (sid, ip, beats) in enumerate(SCENES)
-    ]
-    timeline = [None] * len(SCENES)
-    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
-        for res in ex.map(build_scene_worker, sc_tasks):
-            timeline[res["idx"]] = res
+        if not my_indices:
+            log(f"[{tag}] No scenes assigned (skipping cleanly).")
+            return
 
-    # Step 3: Chunked xfade Join + Real Peak-Aligned Studio SFX + Sidechain-Ducked BGM -> -14 LUFS 2K60
+        # Step 1: Parallel Animated VFX + Word-by-Word Kinetic Overlays for assigned scenes
+        my_ov_tasks = [(SCENES[i][0], ov_htmls[SCENES[i][0]], durs[SCENES[i][0]], w, h) for i in my_indices if not SCENES[i][1]]
+        log(f"[{tag}] Stage 1: Rendering {len(my_ov_tasks)} animated VFX overlays across {args.workers} workers...")
+        ov_paths: dict[str, str] = {}
+        if my_ov_tasks:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=min(args.workers, len(my_ov_tasks))) as ex:
+                for sid, p_str in ex.map(render_overlay_worker, my_ov_tasks):
+                    ov_paths[sid] = p_str
+
+        # Step 2: Parallel Scene Builds for assigned scenes
+        sc_tasks = [
+            (i, SCENES[i][0], SCENES[i][1], SCENES[i][2], durs.get(SCENES[i][0], 0.0), ov_paths.get(SCENES[i][0], ""), w, h, fps)
+            for i in my_indices
+        ]
+        log(f"[{tag}] Stage 2: Compositing {len(sc_tasks)} fast-cut scenes across {args.workers} workers...")
+        timeline = [None] * len(SCENES)
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(args.workers, len(sc_tasks))) as ex:
+            for res in ex.map(build_scene_worker, sc_tasks):
+                timeline[res["idx"]] = res
+                (WORK_DIR / f"meta_{res['idx']:02d}.json").write_text(json.dumps(res), encoding="utf-8")
+
+        if args.shard_index >= 0:
+            log(f"[{tag}] SHARD_DONE ({len(my_indices)} scenes)")
+            return
+    else:
+        timeline = []
+        for idx, (sid, ip, _beats) in enumerate(SCENES):
+            mp = WORK_DIR / f"meta_{idx:02d}.json"
+            vp = WORK_DIR / f"S{idx:02d}_{sid}.mp4"
+            assert vp.exists(), f"Missing rendered shard video: {vp}"
+            dur_val = json.loads(mp.read_text(encoding="utf-8"))["dur"] if mp.exists() else probe_dur(vp)
+            timeline.append({"idx": idx, "id": sid, "video": str(vp), "proof": ip, "dur": float(dur_val)})
+
+    # Step 3: Parallel Chunked xfade Join + Real Peak-Aligned Studio SFX + Sidechain-Ducked BGM -> -14 LUFS 2K60
     log("Stage 3/3: Assembling final 2K 60FPS master video, SFX, BGM, and OTIO...")
     xf = 0.22
     chunks = [timeline[:7], timeline[7:14], timeline[14:20], timeline[20:]]
-    c_paths = []
-    for ci, ch in enumerate(chunks):
-        cp = WORK_DIR / f"_chunk{ci}.mp4"
-        xfade_join([Path(x["video"]) for x in ch], xf, cp, fps)
-        c_paths.append(cp)
+    chunk_jobs = [([Path(x["video"]) for x in ch], xf, WORK_DIR / f"_chunk{ci}.mp4", fps) for ci, ch in enumerate(chunks)]
+    with concurrent.futures.ProcessPoolExecutor(max_workers=min(4, len(chunk_jobs))) as ex:
+        c_paths = list(ex.map(xfade_worker, chunk_jobs))
     master_v = WORK_DIR / "_master_v.mp4"
     xfade_join(c_paths, xf, master_v, fps, preset="fast")
     total_dur = probe_dur(master_v)
