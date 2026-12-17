@@ -35,10 +35,14 @@ jobs:
 
       - name: Install FFmpeg, Fonts & Python Tools
         run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fontconfig fonts-noto-core fonts-noto-extra fonts-inter curl unzip
+          sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-core curl unzip
           mkdir -p ~/.local/share/fonts
           curl -fsSL "https://github.com/google/fonts/raw/main/ofl/anekkannada/AnekKannada%5Bwdth%2Cwght%5D.ttf" -o ~/.local/share/fonts/AnekKannada.ttf || true
+          curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosanskannada/NotoSansKannada%5Bwdth%2Cwght%5D.ttf" -o ~/.local/share/fonts/NotoSansKannada.ttf || true
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/main/fonts/ttf/JetBrainsMono-Bold.ttf" -o ~/.local/share/fonts/JetBrainsMono-Bold.ttf || true
           fc-cache -fv
           python -m pip install --no-cache-dir -r requirements.txt
