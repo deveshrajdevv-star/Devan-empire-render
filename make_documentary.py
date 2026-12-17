@@ -16,10 +16,16 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import cv2
-import numpy as np
 import opentimelineio as otio
-from playwright.sync_api import sync_playwright
+
+try:
+    import cv2
+    import numpy as np
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    cv2 = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
+    sync_playwright = None  # type: ignore[assignment]
 
 from vfx_graphics import get_all_scene_overlays
 
@@ -70,7 +76,9 @@ def log(msg: str) -> None:
 
 
 def run_cmd(cmd: list[str]) -> None:
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(ROOT))
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd=str(ROOT))
+    if r.returncode != 0:
+        raise RuntimeError(f"Command failed ({r.returncode}): {cmd[:4]}...\n{r.stderr[-1200:]}")
 
 
 def probe_dur(path: Path) -> float:
@@ -357,9 +365,11 @@ def main() -> None:
 
     # Enforce strict zero-shot-reuse + all assets & cascades valid
     assert len(list(INTACT_DIR.glob("*.png"))) == 9, "Locked 9 DEVAN intact studio PNGs missing!"
-    c1 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    c2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
-    assert not c1.empty() and not c2.empty(), "Haar cascades missing!"
+    if not args.assemble_only:
+        assert cv2 is not None and np is not None and sync_playwright is not None, "cv2/numpy/playwright required for rendering!"
+        c1 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        c2 = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
+        assert not c1.empty() and not c2.empty(), "Haar cascades missing!"
 
     used_shots: set[str] = set()
     durs: dict[str, float] = {}
@@ -444,8 +454,8 @@ def main() -> None:
     else:
         timeline = []
         for idx, (sid, ip, _beats) in enumerate(SCENES):
-            mp = WORK_DIR / f"meta_{idx:02d}.json"
-            vp = WORK_DIR / f"S{idx:02d}_{sid}.mp4"
+            mp = next(WORK_DIR.rglob(f"meta_{idx:02d}.json"), WORK_DIR / f"meta_{idx:02d}.json")
+            vp = next(WORK_DIR.rglob(f"S{idx:02d}_{sid}.mp4"), WORK_DIR / f"S{idx:02d}_{sid}.mp4")
             assert vp.exists(), f"Missing rendered shard video: {vp}"
             dur_val = json.loads(mp.read_text(encoding="utf-8"))["dur"] if mp.exists() else probe_dur(vp)
             timeline.append({"idx": idx, "id": sid, "video": str(vp), "proof": ip, "dur": float(dur_val)})
