@@ -1,0 +1,42 @@
+{
+  "riser_tension.wav": {
+    "dur": 3.0,
+    "peak_s": 2.8121
+  },
+  "impact_boom.wav": {
+    "dur": 2.2,
+    "peak_s": 0.0
+  },
+  "roast_stamp_slam.wav": {
+    "dur": 0.35,
+    "peak_s": 0.004
+  },
+  "roast_record_scratch.wav": {
+    "dur": 0.42,
+    "peak_s": 0.0105
+  },
+  "roast_ui_pop.wav": {
+    "dur": 0.16,
+    "peak_s": 0.0002
+  },
+  "roast_ding_correct.wav": {
+    "dur": 0.65,
+    "peak_s": 0.0001
+  },
+  "whoosh_transition.wav": {
+    "dur": 0.75,
+    "peak_s": 0.375
+  },
+  "gavel_court_hit.wav": {
+    "dur": 1.4,
+    "peak_s": 0.0851
+  },
+  "sub_drop.wav": {
+    "dur": 1.4,
+    "peak_s": 0.0002
+  },
+  "social_ping_pop.wav": {
+    "dur": 1.1,
+    "peak_s": 0.2219
+  }
+}
