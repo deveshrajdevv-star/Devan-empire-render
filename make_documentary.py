@@ -7,6 +7,8 @@ DEVAN Fact-Check Investigative Documentary Engine (2K 60FPS Parallel GitHub Acti
 - Real Studio Pack LUTs + Peak-Aligned SFX + Sidechain-Ducked 122 BPM BGM -> -14 LUFS 48kHz Stereo
 """
 
+from __future__ import annotations
+
 import argparse
 import concurrent.futures
 import json
